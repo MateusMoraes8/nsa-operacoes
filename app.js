@@ -1,0 +1,553 @@
+function parseXML(raw){
+ if(raw.length>5e6||/<!DOCTYPE|<!ENTITY/i.test(raw))throw Error('Arquivo incompatível. Use um XML de NF-e de até 5 MB.');
+ const doc=new DOMParser().parseFromString(raw,'application/xml');
+ const pick=(p,t)=>Array.from(p?.children||[]).find(x=>x.localName===t);
+ const val=(p,t)=>pick(p,t)?.textContent.trim()||'';
+ const root=doc.documentElement, inf=pick(root.localName==='NFe'?root:pick(root,'NFe'),'infNFe');
+ const id=inf?.getAttribute('Id')?.replace(/^NFe/,'')||'';
+ const emit=pick(inf,'emit'), supplier=val(emit,'xNome');
+ const issuer=val(emit,'CNPJ')||val(emit,'CPF'), number=val(pick(inf,'ide'),'nNF');
+ if(!/^\d{44}$/.test(id)||!/^\d{11}(\d{3})?$/.test(issuer)||!supplier||!number)throw Error('Não encontrei uma NF-e válida para leitura neste XML.');
+ const lines=Array.from(inf.children).filter(e=>e.localName==='det').map(d=>{
+ const p=pick(d,'prod'),code=val(p,'cProd'),name=val(p,'xProd'),unit=val(p,'uCom').toUpperCase(),q=val(p,'qCom'),c=val(p,'vUnCom'),v=val(p,'vProd'),qty=Number(q),cost=Number(c);
+ if(!code||!name||!unit||!q||!c||!Number.isFinite(qty)||qty<=0||!Number.isFinite(cost)||cost<0)throw Error('A nota tem item sem código, unidade, quantidade ou custo válido.');
+ const total=v!==''&&Number.isFinite(Number(v))?Number(v):qty*cost;
+ const taxUnit=val(p,'uTrib').toUpperCase(),taxQty=Number(val(p,'qTrib'));
+ return {key:key(issuer,code),code,name,unit,qty,cost,total,taxUnit,taxQty};
+ });
+ if(!lines.length)throw Error('A NF-e não tem itens para importar.');
+ return {id,number,supplier,stage:'pending',lines};
+}
+const $=s=>document.getElementById(s);
+const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const money=n=>n==null?'Não recebido':new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(n);
+const quant=n=>Number(n).toLocaleString('pt-BR',{maximumFractionDigits:6});
+const pill=(s,c='')=>'<span class="pill '+c+'">'+e(s)+'</span>';
+let state={products:{},notes:[],orders:[],members:{},csReleases:{},csDrafts:{}}, view='Início', identity=null, revision=null,busy=false,csRaw='';
+const names={gestao:'Gestão',compras:'Compras',almoxarifado:'Almoxarifado',expedicao:'Expedição',operacoes:'Estoque, Almoxarifado e Expedição',revogado:'Revogado'};
+const can=(...roles)=>identity?.role==='gestao'||roles.includes(identity?.role)||(identity?.role==='operacoes'&&roles.some(r=>r==='almoxarifado'||r==='expedicao'));
+const tabs=['Início','Pedidos C&S','Compras','Almoxarifado','Estoque','Expedição'];
+let csPreview=null,csRef='',csDay=csToday(),csFingerprint='',cadLookup=null;
+const cadFallback='Consulta automática indisponível para este documento. Você pode preencher o nome e o endereço manualmente.';
+function cadFields(){return document.querySelector('#csSave');}
+function cadPaint(){
+ const f=cadFields(); if(!f||cadLookup?.record!==csPreview)return; const d=cadLookup.data;
+ if(d){for(const name of ['client','registeredAddress']){const input=f.elements.namedItem(name);if(input&&!input.value&&!input.dataset.edited)input.value=d[name];}}
+ const note=$('cadLookupNote'),btn=$('cadRetry');if(note)note.textContent=cadLookup.message;if(btn)btn.hidden=!cadLookup.failed;
+}
+async function cadStart(record){
+ const valid=cnpjDigits(record.doc); const cur={record,data:null,failed:false,message:valid?'Consultando razão social e endereço na BrasilAPI…':cadFallback};cadLookup=cur;cadPaint();
+ if(!valid)return;
+ try{const data=await cnpjFetch(record.doc);cur.data=data;cur.message=data.registeredAddress?'Cadastro consultado na BrasilAPI. Confirme os dados antes de importar.':'A BrasilAPI retornou a razão social, mas não o endereço cadastral.';}
+ catch(err){cur.message=err.message;cur.failed=true;}
+ if(cadLookup===cur&&csPreview===record)cadPaint();
+}
+function tell(s,bad=false){const el=$('message');el.hidden=!s;el.textContent=s;el.classList.toggle('bad',bad);}
+function setView(v){view=v;render();}
+const API=String(window.NSA_API||'').replace(/\/+$/,'');
+const TOKEN_KEY='nsa-acesso';
+let token='';
+function readToken(){try{return localStorage.getItem(TOKEN_KEY)||'';}catch{return token;}}
+function saveToken(t){token=t;try{if(t)localStorage.setItem(TOKEN_KEY,t);else localStorage.removeItem(TOKEN_KEY);}catch{}}
+function tokenFrom(text){const m=/(?:^|[^a-f0-9])([a-f0-9]{64})(?![a-f0-9])/i.exec(' '+String(text||'').trim());return m?m[1].toLowerCase():'';}
+async function api(path,opts={}){
+ const headers={'x-nsa-token':token};if(opts.body)headers['Content-Type']='application/json';
+ const res=await fetch(API+path,{cache:'no-store',...opts,headers});
+ let out={};try{out=await res.json();}catch{out={error:'Resposta inválida do servidor.'};}
+ if(res.status===401)showLogin(out.error);
+ return {res,out};
+}
+function showLogin(msg){
+ identity=null;$('app').hidden=true;$('login').hidden=false;$('identity').textContent='';
+ $('loginMsg').textContent=msg||'';$('loginMsg').hidden=!msg;
+}
+async function refresh(){
+ try{const {res,out}=await api('/state');
+ if(!res.ok){if(res.status!==401){$('login').hidden=true;$('app').hidden=false;tell(out.error||'Não foi possível carregar os dados.',true);}return;}
+ accept(out);render();}catch{$('login').hidden=true;$('app').hidden=false;tell('Não foi possível carregar o ambiente compartilhado. Confira a internet e clique em Atualizar dados.',true);$('identity').innerHTML='<button type="button" class="ghost small" id="refresh">Atualizar dados</button>';}
+}
+function accept(out){
+ const drafts=revision===out.version?state.csDrafts||{}:{};state=out.state;state.csDrafts=drafts;identity=out.identity;revision=out.version;
+ $('login').hidden=true;$('app').hidden=false;
+ $('identity').innerHTML='<span>Olá, <strong>'+e(identity.name)+'</strong><small>'+e(names[identity.role])+'</small></span><button type="button" class="ghost small" id="refresh">Atualizar dados</button>';
+}
+async function perform(action,data,msg,after){
+ if(busy||!identity)return false;
+ busy=true;document.body.setAttribute('aria-busy','true');
+ try{const {res,out}=await api('/action',{method:'POST',body:JSON.stringify({action,data,version:revision})});
+ if(!res.ok){if(out.state){accept(out);render();}if(res.status!==401)tell(out.error,true);return false;}
+ accept(out);if(after)after();render();tell(msg);return true;
+ }catch{tell('Não foi possível confirmar a operação. Atualize os dados antes de repetir.',true);return false;}
+ finally{busy=false;document.body.removeAttribute('aria-busy');}
+}
+function takeHashToken(){
+ const fromHash=tokenFrom(location.hash);
+ if(fromHash){saveToken(fromHash);history.replaceState(null,'',location.pathname+location.search);}
+ return fromHash;
+}
+let installEvent=null;
+const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function installCard(){
+ let hidden=false;try{hidden=localStorage.getItem('nsa-install-ok')==='1';}catch{}
+ if(standalone()||hidden||innerWidth>900)return '';
+ const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
+ return '<section class="panel install"><h2>Instale o NSA no celular</h2>'+(installEvent?'<p>Fica um ícone na tela inicial e abre como aplicativo.</p><div class="actions"><button type="button" id="installApp">Instalar app</button><button type="button" class="ghost" id="installHide">Agora não</button></div>':ios?'<p>No iPhone: toque em <strong>Compartilhar</strong> (quadrado com seta) → <strong>Adicionar à Tela de Início</strong>. Ao abrir o ícone pela primeira vez, cole o seu link de acesso uma vez.</p><div class="actions"><button type="button" class="ghost" id="installHide">Entendi</button></div>':'<p>No Android (Chrome): toque nos <strong>três pontinhos</strong> → <strong>Instalar app</strong> ou <strong>Adicionar à tela inicial</strong>.</p><div class="actions"><button type="button" class="ghost" id="installHide">Entendi</button></div>')+'</section>';
+}
+function boot(){
+ if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+ addEventListener('beforeinstallprompt',ev=>{ev.preventDefault();installEvent=ev;if(view==='Início'&&identity)render();});
+ if(!takeHashToken())token=readToken();
+ window.addEventListener('hashchange',()=>{if(takeHashToken()&&API)void refresh();});
+ if(!API){showLogin('Sistema ainda não configurado: falta o endereço do servidor em config.js.');return;}
+ if(!token){showLogin('');return;}
+ void refresh();
+}
+const table=(headers,rows)=>'<div class="table-wrap"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
+function nfAttribution(n){
+ const fmt=value=>e(new Date(value).toLocaleString('pt-BR',{timeZone:CS_ZONE}));
+ return (n.enteredBy?'<p class="sub">Lançada por <strong>'+e(n.enteredBy)+'</strong> em '+fmt(n.enteredAt)+'.</p>':'')+
+ (n.confirmedBy?'<p class="sub">Conferida por <strong>'+e(n.confirmedBy)+'</strong> em '+fmt(n.confirmedAt)+'.</p>':'');
+}
+function nfStockSelect(l,preferred){
+ const choices=Object.entries(state.products).filter(([k,p])=>k!==l.key&&stockLinkable(k)&&physical(p)&&sameStockUnit(p.unit,l.unit));
+ return '<select aria-label="Cadastro de estoque para '+e(l.name)+'" name="stockKeys"><option value="'+e(l.key)+'">Código da NF-e</option>'+
+ choices.map(([k,p])=>'<option value="'+e(k)+'"'+(k===preferred?' selected':'')+'>'+e(p.code+' · '+p.name+' ('+p.unit+')')+'</option>').join('')+'</select>';
+}
+function nfPackFields(l,p){
+ const kind=packKind(l.unit),evidence=packEvidence(l),suggestion=evidence.factor,registered=p?.unitsPerPack||0,value=suggestion||(!evidence.label&&registered)||(p?.closedPack&&!p.stockKey?1:'')||'';
+ return '<div data-pack-row><label>Unidades por '+kind+'<input aria-label="Unidades por '+kind+': '+e(l.name)+'" name="factors" type="number" min="1" max="100000" step="1" value="'+e(value)+'"></label>'+
+ '<small data-pack-source>' +e(evidence.label||(registered?'Cadastro já vinculado a '+quant(registered)+' unidades.':p?.closedPack?'Cadastro marcado como vendido fechado.':'Confira quantas unidades vêm na embalagem.'))+'</small><small>Use <strong>1</strong> se o '+kind+' é separado e entregue sempre fechado.</small>'+
+ '<label>Cadastro em unidade<select aria-label="Cadastro em unidades para '+e(l.name)+'" name="unitKeys"><option value="">Criar unidade ou manter vínculo existente</option>'+
+ Object.entries(state.products).filter(([,unit])=>physical(unit)&&isEach(unit.unit)&&!unit.stockKey).map(([k,unit])=>'<option value="'+e(k)+'">'+e(unit.code+' · '+unit.name+' ('+unit.unit+')')+'</option>').join('')+'</select></label><label class="tick" data-existing-pack'+(p?.qty>0&&!p.stockKey?'':' hidden')+'><input type="checkbox" data-fd-existing-confirm> As embalagens em estoque têm a mesma quantidade de unidades</label></div>';
+}
+function noteCard(n,check=false){
+ const pending=n.stage==='pending',diff=!pending&&n.lines.some(l=>l.received!==l.qty),editable=check&&pending;
+ const pack=n.lines.some(l=>isPack(l.unit)),cols=['Item','Unidade','Qtd. na nota','Valor unitário','Total do item'];
+ if(editable||!pending)cols.push('Qtd. física');
+ if(editable)cols.push('Dar entrada em');
+ if(pack)cols.push(editable||!pending?'Conversão para unidades':'Embalagem (sugestão)');
+ const rows=n.lines.map(l=>{
+  const preferred=state.nfStockMappings?.[l.key]||l.key;
+  return '<tr data-nf-line data-factor="'+packEvidence(l).factor+'" data-evidence="'+e(packEvidence(l).label)+'"><td>'+e(l.name)+'<br><small>'+e(l.code)+'</small></td><td>'+e(l.unit)+'</td><td>'+quant(l.qty)+'</td><td>'+money(l.cost)+'</td><td>'+money(l.total??l.qty*l.cost)+'</td>'+
+  (editable?'<td><input required aria-label="Quantidade física: '+e(l.name)+'" type="number" step="any" min="0" max="'+l.qty+'" value="'+l.qty+'" name="counts"></td><td>'+nfStockSelect(l,preferred)+'</td>':!pending?'<td>'+quant(l.received)+'</td>':'')+
+  (pack&&!editable&&pending?'<td>'+(isPack(l.unit)?e(packSuggestion(l)):'—')+'</td>':'')+(pack&&(editable||!pending)?'<td>'+(editable?(isPack(l.unit)?nfPackFields(l,state.products[preferred]):'<input type="hidden" name="factors" value=""><input type="hidden" name="unitKeys" value="">'+pill('Sem conversão')):l.unitsPerPack?quant(l.receivedUnits)+' UN · '+quant(l.unitsPerPack)+' por '+packKind(l.unit):l.closedPack?'Vendido fechado':'—')+'</td>':'')+'</tr>';
+ });
+ return '<article class="card"><div class="linehead"><div><h3>NF-e '+e(n.number)+'</h3><div class="sub">'+e(n.supplier)+'</div></div>'+pill(pending?'Aguardando conferência':diff?'Conferida com divergência':'Conferida',pending||diff?'warn':'good')+'</div><p class="mono sub">Chave: '+e(n.id)+'</p>'+nfAttribution(n)+(editable?'<form class="check" data-id="'+e(n.id)+'">':'')+table(cols,rows)+(editable?'<div class="actions"><button>Confirmar quantidade física</button></div><p class="sub">Somente a quantidade conferida entra no saldo. '+(pack?'Confirme quantas unidades vêm em cada embalagem (fardo, caixa, pacote, display, saco ou bandeja), ou 1 se ela é entregue sempre fechada. A embalagem e a unidade usam o mesmo saldo.':'Diferenças ficam registradas na nota.')+'</p></form>':'')+'</article>';
+}
+function nfIntake(){
+ return '<section class="panel"><h2>Pré-entrada de NF-e</h2><p class="sub">Quando a mercadoria chegar, importe o XML da nota e depois confira as quantidades físicas. A pré-entrada não libera estoque.</p><form id="import" class="actions"><label>XML da nota fiscal<input required type="file" id="xml" accept=".xml,text/xml,application/xml"></label><button>Registrar pré-entrada</button></form></section>';
+}
+function purchases(){return csReleasedView()+(can('compras')?nfIntake():'')+'<h2>Notas registradas</h2>'+(state.notes.map(n=>noteCard(n)).join('')||'<p class="sub">Nenhuma pré-entrada registrada.</p>');}
+function shortages(){
+ const need=new Map();
+ for(const o of state.orders){if(o.stage!=='open')continue;
+  for(const l of asStockLines(state,orderLines(o))){if(!physical(state.products[l.key]))continue;need.set(l.key,round((need.get(l.key)||0)+Math.max(0,l.qty-heldBase(state,o,l.key))));}}
+ const out=new Map();for(const [k,q] of need){const miss=round(q-availableBase(state,k));if(miss>0)out.set(k,miss);}return out;
+}
+function stock(){
+ const short=shortages(),items=Object.entries(state.products).filter(([,p])=>physical(p));
+ return '<section class="panel"><h2>Estoque por produto</h2><p class="sub">O saldo disponível desconta as quantidades reservadas. Fardos e caixas vinculados ao item em unidade mostram o mesmo saldo. A equivalência não conta embalagens lacradas. O custo é o último valor recebido.</p>'+
+ filterBar('stock','Produto, código ou fornecedor',[],[['saldo','Só com saldo'],['reservado','Só com reserva'],['falta','Só em falta para pedidos']])+
+ table(['Produto','Unidade','Físico','Reservado','Disponível','Falta p/ pedidos','Último custo'],items.map(([k,p])=>{
+  const base=stockBase(state,k),miss=short.get(base)?fromBase(state,k,short.get(base)):0,res=reserved(state,k);
+  const flags=[onHand(state,k)>0?'saldo':'',res>0?'reservado':'',miss>0?'falta':''].join(' ');
+  return '<tr data-f="stock" data-s="'+e(norm(p.name+' '+p.code+' '+p.supplier))+'" data-flags="'+flags+'"><td>'+e(p.name)+'<br><small>'+e(p.supplier)+' · '+e(p.code)+(p.stockKey?' · mesmo saldo, '+quant(p.unitsPerPack)+' UN/embalagem':'')+'</small></td><td>'+e(p.unit)+(p.stockKey?' equiv.':'')+'</td><td>'+quant(onHand(state,k))+'</td><td>'+quant(res)+'</td><td><strong>'+quant(available(state,k))+'</strong></td><td>'+(miss>0?'<span class="pill warn">'+quant(miss)+'</span>':'—')+'</td><td>'+money(p.stockKey&&state.products[p.stockKey]?.cost!=null?state.products[p.stockKey].cost*p.unitsPerPack:p.cost)+'</td></tr>';}))+'</section>';
+}
+const KIND_NAME={fardo:'Fardo',caixa:'Caixa',pacote:'Pacote',display:'Display',saco:'Saco',bandeja:'Bandeja'};
+function packSuggestion(l){const ev=packEvidence(l),kind=KIND_NAME[packKind(l.unit)]||l.unit;return ev.factor?'1 '+kind.toLowerCase()+' = '+ev.factor+' UN (confirmar na conferência)':ev.label||'Confirmar na conferência';}
+// Forma de entrega: "Fardo FD (30 UN)", "Unidade (UN)", "KG".
+function presLabel(p){
+ if(!p)return '';
+ if(isPack(p.unit))return (KIND_NAME[packKind(p.unit)]||p.unit)+' '+p.unit+(p.unitsPerPack?' ('+quant(p.unitsPerPack)+' UN)':p.closedPack?' (fechado)':'');
+ if(isEach(p.unit))return 'Unidade ('+p.unit+')';
+ if(/^(KG|G|GR|L|LT|ML)$/i.test(p.unit))return 'Peso/volume ('+p.unit+')';
+ return p.unit;
+}
+// Apresentações que usam o mesmo saldo: a unidade-base e as embalagens vinculadas a ela.
+function family(k){const base=stockBase(state,k);return Object.keys(state.products).filter(x=>x===base||state.products[x].stockKey===base);}
+// Ex.: 35 UN de um item que tem fardo de 30 -> "≈ 1 FD + 5 UN"; 2 FD -> "= 60 UN".
+function convHint(k,q){
+ const p=state.products[k];if(!p)return '';
+ if(p.stockKey)return '= '+quant(asBase(state,k,q))+' UN';
+ if(!p.sharedPackStock)return '';
+ const packs=family(k).filter(x=>x!==k&&state.products[x].unitsPerPack).map(x=>state.products[x]).sort((a,b)=>b.unitsPerPack-a.unitsPerPack);
+ if(!packs.length||q<packs[0].unitsPerPack)return '';
+ const f=packs[0].unitsPerPack,full=Math.floor(round(q/f)),rest=round(q-full*f);
+ return '= '+quant(full)+' '+packs[0].unit+(rest?' + '+quant(rest)+' UN':'');
+}
+function stockOptions(selected=''){
+ const items=Object.entries(state.products).filter(([,p])=>physical(p)),done=new Set(),out=[];
+ const opt=(k,p,text)=>'<option value="'+e(k)+'" data-unit="'+e(p.unit)+'"'+(k===selected?' selected':'')+'>'+e(text)+'</option>';
+ for(const [k] of items){
+  const base=stockBase(state,k);if(done.has(base))continue;done.add(base);
+  const fam=family(k).filter(x=>physical(state.products[x]));
+  if(fam.length<2){const p=state.products[k];out.push(opt(k,p,p.name+' — '+presLabel(p)+' · '+p.code));continue;}
+  const bp=state.products[base];
+  out.push('<optgroup label="'+e(bp.name+' (mesmo saldo)')+'">'+fam.sort((a,b)=>(state.products[b].unitsPerPack||0)-(state.products[a].unitsPerPack||0)).map(x=>{const p=state.products[x];return opt(x,p,p.name+' — '+presLabel(p));}).join('')+'</optgroup>');
+ }
+ return out.join('');
+}
+function qtyField(name,quantity,unit,required=false){
+ return '<label><span data-unit-label>Quantidade'+(unit?' ('+e(unit)+')':'')+'</span><input type="number" step="0.000001" min="0.000001" max="10000000" '+(required?'required ':'')+'name="'+name+'" value="'+e(quantity)+'"></label>';
+}
+function orderLine(line={},editing=false){
+ return '<div class="orderline grid"><label>Produto<select name="products" data-qty-name="qty" required><option value="">Selecione</option>'+stockOptions(line.key)+'</select></label>'+qtyField('qty',line.qty,state.products[line.key]?.unit,true)+(editing?'<div class="actions"><button type="button" class="ghost" data-remove-line>Remover item</button></div>':'')+'</div>';
+}
+const STATUSES=['Apta para separar','Em separação','Reserva parcial','Aguardando estoque','Revisar itens @','Expedida'];
+const tone=s=>['Aguardando estoque','Revisar itens @','Reserva parcial'].includes(s)?'warn':s==='Apta para separar'||s==='Expedida'?'good':'';
+const orderSearch=o=>norm([o.id,o.destination,o.cs?.ref,o.cs?.client,o.cs?.doc,o.cs?.notes,...orderLines(o).map(l=>state.products[l.key]?.name+' '+state.products[l.key]?.code)].join(' '));
+function deliveriesBox(o){
+ if(!o.deliveries?.length)return '';
+ return '<details class="deliveries"><summary>Entregas já feitas ('+o.deliveries.length+')</summary>'+o.deliveries.map(d=>'<p><strong>'+e(fmtDate(d.at))+'</strong>'+(d.by?' · '+e(d.by):'')+(d.partial?' · parcial':'')+': '+d.lines.map(l=>quant(l.qty)+' '+e(state.products[l.key]?.unit||'')+' '+e(state.products[l.key]?.name||l.key)).join('; ')+'</p>').join('')+'</details>';
+}
+function partialForm(o,st){
+ if(!can('expedicao')||isTerminal(o)||csPending(o)||!o.lines.length)return '';
+ const room=new Map();
+ const rows=o.lines.map((l,i)=>{const p=state.products[l.key],b=stockBase(state,l.key);if(!room.has(b))room.set(b,round(availableBase(state,b)+heldBase(state,o,b)));
+  const can=Math.max(0,Math.min(l.qty,p.unitsPerPack||state.products[b]?.sharedPackStock?Math.floor(fromBase(state,l.key,room.get(b))):fromBase(state,l.key,room.get(b))));room.set(b,round(room.get(b)-asBase(state,l.key,can)));
+  return '<tr><td>'+e(p.name)+'<br><small>'+e(presLabel(p))+'</small></td><td>'+quant(l.qty)+' '+e(p.unit)+'</td><td><input type="number" name="partialQty" min="0" max="'+l.qty+'" step="any" value="'+can+'" aria-label="Entregar agora: '+e(p.name)+'"></td></tr>';});
+ return '<details class="partial"><summary>Entrega parcial</summary><form class="partialShip" data-id="'+e(o.id)+'"><p class="sub">Informe só o que sai agora. O saldo baixa dessa quantidade e o restante continua no pedido para a próxima entrega.</p>'+table(['Produto','Falta entregar','Entregar agora'],rows)+'<div class="actions"><button type="button" class="ghost" data-print-partial="'+e(o.id)+'">Imprimir romaneio desta entrega</button><button>Confirmar entrega parcial e baixar saldo</button></div></form></details>';
+}
+function partialLines(id){
+ const f=document.querySelector('form.partialShip[data-id="'+CSS.escape(id)+'"]'),o=state.orders.find(x=>x.id===id);
+ const q=[...f.querySelectorAll('[name=partialQty]')].map(x=>Number(x.value));
+ return {o,qtys:q,lines:o.lines.map((l,i)=>({key:l.key,qty:q[i]})).filter(l=>l.qty>0)};
+}
+function dispatch(){
+ const list=state.orders.filter(o=>o.stage!=='cancelled');
+ return (can('compras')?'<details class="panel"><summary><strong>Nova ordem de separação manual</strong></summary><form id="order"><label>Destino ou referência<input name="destination" required maxlength="120" placeholder="Ex.: Escola municipal"></label><div id="lines">'+orderLine()+'</div><div class="actions"><button type="button" id="addline" class="ghost">Adicionar item</button><button type="button" id="remline" class="ghost">Remover último item</button><button>Criar ordem</button></div></form></details>':'')+
+ '<div class="linehead"><h2>Ordens de separação</h2>'+(list.length?'<button type="button" class="ghost" id="printVisible">Imprimir romaneios da lista</button>':'')+'</div>'+
+ (list.length?filterBar('orders','OS, cliente, referência ou produto',STATUSES):'<p class="sub">Nenhuma ordem de separação.</p>')+
+ list.map(o=>{
+ const st=status(state,o);
+ const gaps=new Map(asStockLines(state,orderLines(o)).map(l=>[l.key,round(l.qty-availableBase(state,l.key)-heldBase(state,o,l.key))]));
+ return '<article class="card" data-f="orders" data-id="'+e(o.id)+'" data-st="'+e(st)+'" data-s="'+e(orderSearch(o))+'"><div class="linehead"><div><h3>'+e(o.id)+(o.cs?.ref?' <small class="sub">· '+e(o.cs.ref)+'</small>':'')+'</h3><p class="sub">'+e(o.destination)+'</p></div>'+pill(st,tone(st))+'</div>'+
+ (o.cs?'<details><summary>Dados originais do TXT</summary>'+csDetails(o.cs,true)+'</details>':'')+(csPending(o)?'<p class="notice">Aguardando a Gestão revisar os itens @. Eles não entram na separação.</p>':'')+table(['Produto','Quantidade','Situação'],orderLines(o).map(l=>{const p=state.products[l.key],h=held(o,l.key),base=stockBase(state,l.key),shared=state.products[base]?.sharedPackStock,missing=gaps.get(base)||0,miss=round(l.qty-available(state,l.key)-h);const detail=missing>0&&shared?'Faltam '+quant(missing)+' UN no saldo compartilhado':miss>0?'Faltam '+quant(miss):'Disponível';const hint=convHint(l.key,l.qty);return '<tr><td>'+e(p.name)+'<br><small>Entregar em: '+e(presLabel(p))+'</small></td><td>'+quant(l.qty)+' '+e(p.unit)+(hint?'<br><small>'+e(hint)+'</small>':'')+'</td><td>'+e(o.stage==='reserved'?'Reservado':o.stage==='shipped'?'Baixado':h?'Reservado: '+quant(h)+' de '+quant(l.qty)+(missing>0?' · '+detail:''):detail)+'</td></tr>';}))+
+ deliveriesBox(o)+partialForm(o,st)+'<div class="actions">'+(can('expedicao')&&st==='Apta para separar'?'<button data-reserve="'+e(o.id)+'">Completar reserva e iniciar separação</button>':can('expedicao')&&o.stage==='reserved'?'<button data-ship="'+e(o.id)+'">Confirmar expedição e baixar saldo</button>':'')+'<button type="button" class="ghost" data-print="'+e(o.id)+'">Imprimir romaneio</button></div></article>';}).join('');
+}
+function csDetails(x,inOrder=false){
+ const info='<p class="sub"><strong>Data no C&S:</strong> '+e(x.date)+' · <strong>CNPJ/CPF:</strong> '+e(x.doc||'A confirmar')+(x.ref?' · <strong>Referência:</strong> '+e(x.ref):'')+'</p>'+
+ (x.client?'<p><strong>Cliente:</strong> '+e(x.client)+'</p>':inOrder?'<p class="sub">Nome do cliente não informado.</p>':'')+
+ (x.address?'<p><strong>Entrega:</strong> '+e(x.address)+'</p>':inOrder?'<p class="sub">Endereço não informado.</p>':'')+(x.registeredAddress?'<p><strong>Endereço cadastral:</strong> '+e(x.registeredAddress)+(x.cadSource?' <small>· '+e(x.cadSource)+'</small>':'')+'</p>':'')+(x.notes?'<p><strong>Observações do TXT:</strong> '+e(x.notes)+'</p>':'');
+ return info+x.alerts.map(x=>'<p class="notice">'+e(x)+' Valor do TXT preservado.</p>').join('')+
+ table(['Código C&S','Descrição original','Unidade','Quantidade','Valor unitário (R$)','Valor da linha (R$)'],x.items.map(i=>'<tr><td>'+e(i.code)+'</td><td>'+e(i.name)+(placeholder(i)?' '+pill('Item @','warn'):'')+'</td><td>'+e(i.unit)+'</td><td>'+e(i.q)+'</td><td>'+e(i.p)+'</td><td>'+e(i.total)+'</td></tr>'))+
+ '<p class="sub"><strong>'+x.items.length+' itens · Soma dos valores do TXT: '+money(Number(x.total.replace(',','.')))+'</strong></p>';
+}
+function csOrdersView(){
+ return (can('compras')?'<section class="panel"><h2>Importar pedido do C&S</h2><p class="sub">O TXT é lido no navegador. Somente o CNPJ numérico validado é enviado à BrasilAPI para preencher a razão social e o endereço cadastral. Nenhum item ou valor é enviado. Itens com @ no início do código ou da descrição ficam pendentes de revisão da Gestão.</p><form id="csImport" class="actions"><label>TXT do C&S<input id="csFile" type="file" accept=".txt,text/plain" required></label><button>Ler e revisar TXT</button></form></section>':'')+
+ (csPreview?'<section class="panel"><h2>Revisão antes de importar</h2>'+csDetails(csPreview)+csLinkedPreview(csPreview)+(csPreview.items.some(placeholder)&&!csPreview.items.filter(placeholder).every(i=>csMapped(state,i))?'<p class="notice">Itens com @ foram lidos. Depois de importar, a Gestão precisa revisar esses itens antes da separação.</p>':'')+'<form id="csSave"><div class="grid"><label>Referência do pedido<input maxlength="64" name="ref" required value="'+e(csRef)+'"></label>'+(!csPreview.doc?'<label>CNPJ ou CPF do cliente<input name="manualDoc" required maxlength="32" placeholder="Confira no C&S"></label>':'')+'<label>Razão social<input name="client" maxlength="150" placeholder="Preencha se necessário" value="'+e(cadLookup?.record===csPreview?cadLookup.data?.client:'')+'"></label><label>Endereço cadastral<input name="registeredAddress" maxlength="320" placeholder="Preencha se necessário" value="'+e(cadLookup?.record===csPreview?cadLookup.data?.registeredAddress:'')+'"></label><label>Endereço de entrega<input name="address" maxlength="220" placeholder="Confirme o local de entrega"></label></div><p class="sub" id="cadLookupNote" role="status">'+e(cadLookup?.record===csPreview?cadLookup.message:'Os exemplos usam dados fictícios e não consultam a BrasilAPI.')+'</p><button type="button" class="ghost" id="cadRetry"'+(cadLookup?.record===csPreview&&cadLookup?.failed?'':' hidden')+'>Tentar consulta novamente</button><p class="sub">Confirme a referência do pedido e o endereço de entrega antes de importar.</p>'+(csPreview.alerts.length?'<label style="display:block"><input type="checkbox" required name="review"> Revisei as diferenças e confirmo a importação dos valores originais.</label>':'')+'<div class="actions"><button>Importar e criar ordem</button><button id="csDiscard" type="button" class="ghost">Descartar prévia</button></div></form></section>':'')+
+ csImportedList()+csMappingsPanel();
+}
+function csLinkedPreview(x){
+ const hits=x.items.map(i=>[i,csMapped(state,i)]).filter(([,h])=>h);
+ if(!hits.length)return '';
+ return '<div class="notice release-receipt"><strong>'+hits.length+' item(ns) já entram vinculados ao estoque pelo de-para:</strong><ul>'+hits.map(([i,h])=>{const p=state.products[h.key];return '<li>'+e(i.code+' '+i.name)+' → <strong>'+e(p.name)+'</strong> · '+quant(h.qty)+' '+e(p.unit)+' ('+e(presLabel(p))+')</li>';}).join('')+'</ul></div>';
+}
+function csMappingsPanel(){
+ if(identity?.role!=='gestao')return '';
+ const list=Object.entries(state.csMappings||{});
+ return '<section class="panel"><h2>De-para C&S → estoque</h2><p class="sub">Quando a Gestão edita um pedido e marca "Usar este produto sempre…", o vínculo fica salvo aqui. Os próximos pedidos com o mesmo código e unidade do C&S já entram com o produto certo, na proporção usada (ex.: 90 pacotes = 6 fardos).</p>'+
+ (list.length?filterBar('maps','Código ou produto')+table(['Código C&S','Descrição no C&S','Entra como','Proporção','Salvo por',''],list.map(([k,m])=>{const p=state.products[m.key];const [code,unit]=k.split(':');return '<tr data-f="maps" data-s="'+e(norm(k+' '+m.name+' '+(p?.name||'')))+'"><td>'+e(code)+' <small>'+e(unit)+'</small></td><td>'+e(m.name)+'</td><td>'+(p?e(p.name)+'<br><small>'+e(presLabel(p))+'</small>':pill('Produto removido','danger'))+'</td><td>'+quant(m.den)+' '+e(unit)+' = '+quant(m.num)+' '+e(p?.unit||'')+'</td><td>'+e(m.by||'')+'<br><small>'+e(fmtDate(m.at))+'</small></td><td><button type="button" class="ghost small" data-unmap="'+e(k)+'">Remover</button></td></tr>';})):'<p class="sub">Nenhum vínculo salvo ainda.</p>')+'</section>';
+}
+let selectedOrder='',historyBefore=null,historyNext=null,historyRows=[],historyOpen=false;
+const mutable=o=>!isTerminal(o);
+const orderLabel=o=>o.id+(o.cs?.ref?' · '+o.cs.ref:'')+' · '+o.destination;
+function changeCard(o){
+ const fields=(name,label,value,max)=>'<label>'+label+'<input name="'+name+'" maxlength="'+max+'" value="'+e(value)+'"></label>';
+ const rows=o.cs?csPlan(o).map((l,i)=>{
+  const item=o.cs.items[i],key=l.key??(placeholder(item)?'':item.sku),checked=l.removed?' checked':'';
+  return '<div class="editor-row"><p><strong>'+e(item.name)+'</strong> · '+e(item.code)+' · Original: '+quant(item.qty)+' '+e(item.unit)+(placeholder(item)?' '+pill('Item @','warn'):'')+(key&&key!==item.sku&&!l.removed?' '+pill('Substituído','good'):'')+'</p><div class="grid"><label>Produto a entregar<select name="link" data-qty-name="lineQty" data-original-unit="'+e(item.unit)+'"><option value="">Pendente de identificação</option>'+stockOptions(key)+'</select></label>'+qtyField('lineQty',l.qty??item.qty,state.products[key]?.unit||item.unit)+'</div><label class="tick"><input type="checkbox" name="remove" value="'+i+'"'+checked+'> Remover do pedido</label><label class="tick"><input type="checkbox" name="remember" value="'+i+'"'+(state.csMappings?.[csMapKey(item)]||placeholder(item)?' checked':'')+'> Usar este produto sempre que o C&S mandar o código '+e(String(item.code).replace(/^@/,''))+' ('+e(item.unit)+')</label></div>';
+ }).join(''):'<div id="editLines">'+o.lines.map(l=>orderLine(l,true)).join('')+'</div><div class="actions"><button type="button" id="editAdd" class="ghost">Adicionar item</button></div>';
+ return '<article class="card"><h3>'+e(orderLabel(o))+'</h3><div class="actions"><a class="sub" href="#edit-heading">Editar pedido</a><a class="sub" href="#cancel-heading">Cancelar pedido</a></div>'+
+ '<h4 id="edit-heading">Editar pedido</h4><form id="editOrder" data-id="'+e(o.id)+'" data-cs="'+(o.cs?'yes':'no')+'">'+(o.cs?
+ '<p class="sub">Em cada linha, você pode trocar o produto, digitar a quantidade na unidade nova ou marcar Remover do pedido. A troca vale para compras, reserva e expedição. Os dados e valores do TXT original não mudam.</p><div class="grid">'+fields('client','Cliente',o.cs.client,150)+fields('registeredAddress','Endereço cadastral',o.cs.registeredAddress,320)+fields('address','Endereço de entrega',o.cs.address,220)+'</div><details><summary>Conferir TXT original</summary>'+csDetails(o.cs,true)+'</details>':fields('destination','Destino',o.destination,120))+
+ rows+(o.stage==='reserved'||o.holds?.length?'<p class="notice">Se você mudar os itens ou quantidades, a reserva será liberada para uma nova separação. Confira o que já foi separado fisicamente.</p>':'')+
+ '<label>Motivo da edição<input name="reason" maxlength="160" required></label><div class="actions"><button>Salvar edição</button></div></form>'+
+ '<h4 id="cancel-heading">Cancelar pedido</h4><form id="cancelOrder" data-id="'+e(o.id)+'"><p class="sub">O pedido sai da fila, libera qualquer reserva e fica no histórico. O saldo físico não muda.</p><label>Motivo do cancelamento<input name="reason" maxlength="160" required></label><div class="actions"><button>Confirmar cancelamento</button></div></form></article>';
+}
+function catalogueForm(){
+ return '<details><summary>Cadastrar produto para troca</summary><p class="sub">Se o produto ainda não existe, cadastre aqui antes de editar o pedido. Ele começa com saldo zero; na conferência da NF-e, vincule o item recebido a este cadastro, na mesma unidade.</p><form id="catalogueProduct" class="grid"><label>Descrição do novo produto<input required name="name" maxlength="160"></label><label>Unidade<input required name="unit" maxlength="16" placeholder="Ex.: KG, PCT, UN"></label><label>Código (opcional)<input name="code" maxlength="40"></label><div class="actions"><button>Cadastrar produto</button></div></form></details>';
+}
+function orderHistoryEntry(o){
+ return '<details><summary>'+e(orderLabel(o))+' · '+e(o.stage==='cancelled'?'Cancelado':'Expedido')+'</summary>'+
+ (o.cancelReason?'<p><strong>Motivo:</strong> '+e(o.cancelReason)+'</p>':'')+(o.cs?csDetails(o.cs,true):'')+
+ (o.lines?.length?table(['Produto operacional','Quantidade'],o.lines.map(l=>'<tr><td>'+e(state.products[l.key]?.name||l.key)+'</td><td>'+quant(l.qty)+' '+e(state.products[l.key]?.unit||'')+'</td></tr>')):'')+'</details>';
+}
+function manageOrders(){
+ if(identity?.role!=='gestao')return '';
+ const active=state.orders.filter(mutable),current=active.find(o=>o.id===selectedOrder);
+ return '<section id="orderManagement" class="panel"><h2>Gerenciar pedidos</h2><p class="sub">Só a Gestão pode editar ou cancelar. Após 30 dias da criação, os pedidos expedidos ou cancelados saem das listas e vão para o arquivo. Em aberto ou em separação, continuam visíveis.</p>'+
+ (active.length?'<label>Selecione para editar ou cancelar<select id="manageSelect"><option value="">Selecione um pedido</option>'+active.map(o=>'<option value="'+e(o.id)+'"'+(o===current?' selected':'')+'>'+e(orderLabel(o))+'</option>').join('')+'</select></label>':'<p class="sub">Nenhum pedido em aberto ou em separação.</p>')+(active.length?catalogueForm():'')+(current?changeCard(current):'')+
+ '<div class="actions"><button type="button" class="ghost" id="showHistory">'+(historyOpen?'Fechar histórico':'Ver cancelados e arquivo')+'</button></div>'+
+ (historyOpen?'<div id="orderHistory"><h3>Cancelados recentes</h3>'+(state.orders.filter(o=>o.stage==='cancelled').map(orderHistoryEntry).join('')||'<p class="sub">Nenhum.</p>')+'<h3>Arquivo de 30 dias</h3>'+(historyRows.map(orderHistoryEntry).join('')||'<p class="sub">Nenhum nesta página.</p>')+
+ '<div class="actions">'+(historyBefore?'<button type="button" class="ghost" id="firstHistory">Primeira página</button>':'')+(historyNext?'<button type="button" class="ghost" id="moreHistory">Pedidos mais antigos</button>':'')+'</div></div>':'')+'</section>';
+}
+async function loadHistory(before=null){
+ try{const {res,out}=await api('/order-history'+(before?'?before='+encodeURIComponent(before):''));
+ if(!res.ok)throw Error(out.error);historyOpen=true;historyBefore=before;historyRows=out.orders;historyNext=out.next;
+ const latest=await api('/state');if(latest.res.ok)accept(latest.out);render();$('showHistory')?.focus();
+ }catch(err){tell(err.message,true);}
+}
+function csImportedList(){
+ const all=state.orders.filter(o=>o.cs&&o.stage!=='cancelled');
+ return '<section class="panel"><h2>Pedidos importados</h2>'+(all.length?filterBar('imported','Referência, cliente, CNPJ ou OS')+table(['Referência','Cliente','Data de importação','Ordem','Status','Ações'],all.map(o=>{const st=status(state,o);return '<tr data-f="imported" data-s="'+e(norm([o.cs.ref,o.cs.client,o.cs.doc,o.id].join(' ')))+'"><td>'+e(o.cs.ref)+'</td><td>'+e(o.cs.client||o.cs.doc)+'</td><td>'+e(o.cs.day.split('-').reverse().join('/'))+'</td><td>'+e(o.id)+'</td><td>'+pill(st,tone(st))+'</td><td>'+(identity?.role==='gestao'&&mutable(o)?'<button type="button" class="ghost" data-manage="'+e(o.id)+'">Editar ou cancelar</button>':'')+'</td></tr>';})):'<p class="sub">Nenhum pedido ativo ou expedido recentemente.</p>')+'</section>';
+}
+function csDayField(){return '<label>Dia da importação em Goiás<input type="date" data-cs-day value="'+e(csDay)+'"></label>'}
+function csCountView(){
+ const list=csNeeds(state,csDay),snap=state.csReleases?.[csDay];csFingerprint=list.fingerprint;
+ const unchanged=snap?.fingerprint===list.fingerprint;
+ const validCount=list.rows.filter(r=>{const v=state.csDrafts?.[csDay]?.[r.key];return v!=null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=1e9;}).length;
+ const status=snap?(unchanged?pill('Liberada para Compras · versão '+snap.rev,'good'):pill('Nova conferência necessária','warn')):pill('Ainda não liberada','warn');
+ const receipt=snap?'<section id="csReceipt" class="notice '+(unchanged?'release-receipt':'')+'" tabindex="-1"><h3>'+(unchanged?'Lista liberada para Compras':'Última lista liberada (desatualizada)')+'</h3><p>Versão '+snap.rev+' · '+e(new Date(snap.releasedAt).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+' · '+snap.orderCount+' pedido(s). '+snap.rows.filter(r=>r.buy>0).length+' item(ns) para comprar · '+snap.rows.filter(r=>r.newlyReserved>0).length+' produto(s) com nova reserva.</p><button type="button" class="ghost" data-open-cs="Compras">Ver lista em Compras</button></section>':'';
+ if(!can('almoxarifado'))return '<section class="panel"><h2>Contagem para compras</h2><p>Somente o Almoxarifado e a Gestão podem liberar a lista.</p></section>';
+ const empty='<p class="sub">Nenhum item físico para contar nessa data. Importe um pedido ou peça à Gestão para revisar os itens @.</p><div class="actions"><button type="button" data-open-cs="Pedidos C&S">Abrir Pedidos C&S</button></div>';
+ return '<section class="panel"><h2 tabindex="-1" id="csCountHeading">Contagem para compras</h2><p class="sub">Informe a quantidade física de cada item, inclusive <strong>0</strong> se não houver saldo. Ao liberar a lista, o saldo conferido que também existe no sistema é reservado para os pedidos mais antigos do dia. O restante vai para Compras. Fardos e caixas vinculados aparecem na contagem em unidades; conte a mercadoria uma vez só. Se a contagem divergir do saldo do sistema, confira notas, expedições e ajustes. Itens @ aguardam a Gestão.</p><div class="actions">'+csDayField()+pill(list.count+' pedido(s) em aberto')+status+'</div>'+
+ (list.rows.length?'<form id="csCount" novalidate>'+table(['Item','Solicitado','Reservado para outros dias','Saldo no sistema','Qtd. física contada','Falta comprar'],list.rows.map((r,i)=>{
+ const current=state.csDrafts?.[csDay]?.[r.key]??'';
+ const buy=current===''?'A conferir':quant(round(Math.max(0,r.demand-Math.max(0,Number(current)-r.reserved))));
+ return '<tr><td>'+e(r.name)+'<br><small>'+e(r.code)+' · '+e(r.unit)+'</small></td><td>'+quant(r.demand)+' '+e(r.unit)+'</td><td>'+quant(r.reserved)+'</td><td>'+quant(state.products[r.key].qty)+'</td><td><input type="number" min="0" max="1000000000" step="0.000001" required placeholder="A contar" name="count" aria-label="Contagem '+e(r.name+' '+r.unit)+'" aria-describedby="csCountError'+i+'" data-key="'+e(r.key)+'" value="'+e(current)+'"><small class="count-error" id="csCountError'+i+'" hidden></small></td><td data-short data-demand="'+r.demand+'" data-reserved="'+r.reserved+'">'+buy+'</td></tr>';
+ }))+'<div class="actions"><button>Liberar para Compras</button><span id="csCountProgress" class="sub">'+validCount+' de '+list.rows.length+' itens contados</span></div><div id="csReleaseError" class="message bad" role="alert" hidden></div></form>':empty)+receipt+'</section>';
+}
+function csMarkCount(field,show){
+ const note=field.parentElement.querySelector('.count-error'),bad=show&&!field.validity.valid;
+ if(bad) field.setAttribute('aria-invalid','true');else field.removeAttribute('aria-invalid');
+ if(note){note.hidden=!bad;note.textContent=bad?(field.value===''?'Informe a contagem ou digite 0.':'Informe uma quantidade válida, maior ou igual a 0.'):'';}
+ return !field.validity.valid;
+}
+async function csSubmitCount(f){
+ const fields=Array.from(f.querySelectorAll('input[name=count]')),missing=fields.filter(x=>csMarkCount(x,true));
+ const box=$('csReleaseError');
+ if(missing.length){box.hidden=false;box.textContent='A lista ainda não foi liberada. Preencha ou corrija '+missing.length+' contagem(ns), incluindo 0 para item sem estoque.';missing[0].focus();return;}
+ if(await perform('release',{day:csDay,counts:fields.map(x=>Number(x.value)),fingerprint:csFingerprint},'Lista liberada para Compras. Saldo elegível reservado, sem baixa física.'))$('csReceipt')?.focus();
+}
+function csReleasedView(){
+ const snap=state.csReleases?.[csDay], pending=csNeeds(state,csDay),current=snap&&snap.fingerprint===pending.fingerprint,toBuy=current?snap.rows.filter(r=>r.buy>0):[];
+ return '<section class="panel"><h2>Lista diária de compras</h2><p class="sub">Somente a lista liberada pelo Almoxarifado aparece aqui.</p><div class="actions">'+csDayField()+
+ (snap?pill('Liberada · versão '+snap.rev,'good'):pill('Aguardando conferência','warn'))+(toBuy.length?'<button type="button" class="ghost" id="printBuy">Imprimir lista de compras</button>':'')+'</div>'+
+ (snap?(!current?'<p class="notice">A demanda ou as reservas mudaram depois da liberação. Peça nova conferência antes de usar esta versão.</p>':'')+
+ '<p class="sub">Liberada em '+e(new Date(snap.releasedAt).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+' · '+snap.orderCount+' pedido(s).</p>'+
+ (!current?'<p class="sub">A lista anterior não pode ser usada. Aguarde o Almoxarifado liberar uma nova versão.</p>':toBuy.length?table(['Item','Solicitado','Contado','Reservado','Comprar'],toBuy.map(r=>'<tr><td>'+e(r.name)+'<br><small>'+e(r.code)+' · '+e(r.unit)+'</small></td><td>'+quant(r.demand)+'</td><td>'+quant(r.counted)+'</td><td>'+quant(r.reserved)+'</td><td><strong>'+quant(r.buy)+' '+e(r.unit)+'</strong></td></tr>')):'<p class="sub">A conferência não apontou itens para comprar.</p>'):'<p class="sub">Nenhuma lista liberada para este dia.</p>')+'</section>';
+}
+function stockAdjustment(){
+ if(!can('almoxarifado')||!Object.keys(state.products).length)return '';
+ return '<section class="panel"><h2>Ajustar saldo físico</h2><p class="sub">Use para cadastrar o saldo inicial ou corrigir uma contagem. O ajuste não pode consumir saldo reservado e fica registrado no histórico.</p><form id="stockAdjust" class="grid"><label>Produto<select name="key" required><option value="">Selecione</option>'+Object.entries(state.products).filter(([,p])=>physical(p)&&!p.stockKey).map(([k,p])=>'<option value="'+e(k)+'">'+e(p.code+' · '+p.name+' ('+p.unit+')')+'</option>').join('')+'</select></label><label>Saldo físico total<input type="number" name="qty" min="0" required step="0.000001"></label><label>Motivo<input name="reason" maxlength="160" required placeholder="Ex.: Contagem de abertura"></label><div class="actions"><button>Registrar ajuste</button></div></form></section>';
+}
+let newLink=null,linksList=null;
+const fmtDate=v=>v?new Date(v).toLocaleString('pt-BR',{timeZone:CS_ZONE,day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
+function linksTable(){
+ if(!linksList.length)return '<p class="sub">Nenhum link criado.</p>';
+ return table(['Pessoa','Setor','Criado em','Último acesso','Situação',''],linksList.map(l=>'<tr><td>'+e(l.name)+(l.created_by?'<br><small>criado por '+e(l.created_by)+'</small>':'')+'</td><td>'+e(names[l.role]||l.role)+'</td><td>'+e(fmtDate(l.created_at))+'</td><td>'+e(fmtDate(l.last_seen_at))+'</td><td>'+(l.revoked_at?pill('Desativado','danger'):pill('Ativo','good'))+'</td><td>'+(l.revoked_at?'':'<button type="button" class="ghost small" data-revoke="'+e(l.id)+'" data-name="'+e(l.name)+'">Desativar</button>')+'</td></tr>'));
+}
+function team(){
+ return '<section class="panel"><h2>Equipe e links de acesso</h2><p class="sub">Cada pessoa recebe um link pessoal, já com o setor dela. Quem abre o link entra direto, sem senha. Por isso mande só para a própria pessoa. Se alguém sair da equipe ou trocar de celular, desative o link e gere outro.</p>'+
+ '<form class="grid" id="linkForm"><label>Nome da pessoa<input name="name" required maxlength="60" placeholder="Ex.: João"></label><label>Setor<select name="role">'+['compras','almoxarifado','expedicao','operacoes','gestao'].map(r=>'<option value="'+r+'">'+e(names[r])+'</option>').join('')+'</select></label><div class="actions"><button>Gerar link de acesso</button></div></form>'+
+ (newLink?'<div class="notice release-receipt" id="newLinkBox" tabindex="-1"><h3>Link de '+e(newLink.name)+' · '+e(names[newLink.role])+'</h3><p>Envie agora para a pessoa. Por segurança, este link só aparece uma vez. Se perder, gere outro.</p><input readonly id="newLinkUrl" class="wide" value="'+e(newLink.url)+'" aria-label="Link de acesso"><div class="actions"><button type="button" id="copyLink">Copiar link</button><a class="button" target="_blank" rel="noopener" href="'+e('https://wa.me/?text='+encodeURIComponent('Olá, '+newLink.name+'! Este é o seu acesso ao NSA Operações. Não repasse para ninguém: '+newLink.url))+'">Enviar por WhatsApp</a><button type="button" class="ghost" id="closeLink">Já enviei</button></div></div>':'')+
+ '<h3>Links criados</h3><div id="linksList">'+(linksList?linksTable():'<p class="sub">Carregando…</p>')+'</div>'+
+ '<div class="actions"><button type="button" id="audit" class="ghost">Ver histórico de alterações</button></div><div id="auditList"></div></section>'+backupPanel();
+}
+async function loadLinks(){
+ try{const {res,out}=await api('/links');if(!res.ok)throw Error(out.error);linksList=out.links;const box=$('linksList');if(box)box.innerHTML=linksTable();}catch(err){tell(err.message,true);}
+}
+async function createLink(name,role){
+ if(busy)return;busy=true;
+ try{const {res,out}=await api('/links',{method:'POST',body:JSON.stringify({name,role})});if(!res.ok)throw Error(out.error);
+  linksList=out.links;newLink={...out.created,url:location.origin+location.pathname+'#acesso='+out.token};render();tell('Link criado para '+out.created.name+'.');$('newLinkBox')?.focus();
+ }catch(err){tell(err.message,true);}finally{busy=false;}
+}
+async function revokeLink(id){
+ try{const {res,out}=await api('/links',{method:'POST',body:JSON.stringify({revoke:id})});if(!res.ok)throw Error(out.error);linksList=out.links;const box=$('linksList');if(box)box.innerHTML=linksTable();tell('Link desativado. A pessoa não consegue mais entrar com ele.');}catch(err){tell(err.message,true);}
+}
+function backupPanel(){
+ if(identity?.role!=='gestao')return '';
+ return '<section class="panel" aria-labelledby="backupTitle"><h2 id="backupTitle">Backup dos dados</h2><p class="sub">Baixe uma cópia dos registros salvos: pedidos, notas, estoque, listas de compras, links de acesso (sem os códigos) e histórico. O arquivo contém dados da empresa e de clientes. Guarde-o em local restrito. Recomendado: uma vez por semana.</p><div class="actions"><button type="button" id="backupBtn">Baixar backup em JSON</button></div></section>';
+}
+async function downloadBackup(){
+ try{const {res,out}=await api('/backup');if(!res.ok)throw Error(out.error);
+  const blob=new Blob([JSON.stringify(out,null,2)+'\n'],{type:'application/json'}),a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download='NSA-Operacoes-backup-'+out.exportedAt.replace(/[:.]/g,'-')+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);tell('Backup baixado.');
+ }catch(err){tell(err.message,true);}
+}
+async function audit(){
+ try{const {res,out:data}=await api('/audit');if(!res.ok)throw Error(data.error);
+ const labels={importCS:'Pedido C&S',importNF:'Pré-entrada',confirmNote:'Conferência de NF-e',release:'Lista liberada',reserve:'Reserva',ship:'Expedição',createOrder:'Ordem manual',cancelCS:'Pedido cancelado',cancelOrder:'Pedido cancelado',editOrder:'Pedido editado',archiveOrders:'Pedidos arquivados',createProduct:'Produto cadastrado',adjust:'Ajuste de saldo',member:'Acesso por setor',linkCreate:'Link de acesso criado',linkRevoke:'Link de acesso desativado',migration:'Migração do sistema anterior',dataFix:'Correção de embalagens na migração',shipPartial:'Entrega parcial',unmap:'De-para C&S removido'};
+ $('auditList').innerHTML='<h3>Últimas alterações</h3>'+table(['Data/Hora (Goiás)','Responsável','Movimentação','Referência'],data.events.map(a=>{
+ const info=a.entry||{};const ref=a.action.startsWith('link')?(info.name||'')+(info.role?' · '+(names[info.role]||info.role):''):a.action==='shipPartial'?info.id+' · '+(info.lines||[]).length+' item(ns)'+(info.stage==='shipped'?' · concluído':' · restante em aberto'):a.action==='unmap'?info.mapKey+' · '+(info.name||''):a.action==='dataFix'?(info.fixes||[]).join(' | '):a.action==='migration'?info.orders+' pedidos, '+info.notes+' notas, '+info.products+' produtos':(info.id&&info.reason?info.id+' · '+info.reason:info.number?'NF-e '+info.number+' · '+info.id:info.id)||info.day||info.email||(info.count?info.count+' pedido(s)':'')||[info.key,info.delta,info.reason].filter(x=>x!==undefined).join(' · ');
+ return '<tr><td>'+e(new Date(a.created_at).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+'</td><td>'+e(a.actor)+'</td><td>'+e(labels[a.action]||a.action)+'</td><td>'+e(ref)+'</td></tr>';}));
+ }catch(err){tell(err.message,true);}
+}
+const norm=s=>String(s??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+const filters={};
+const readFilter=g=>filters[g]||={q:'',st:'',flags:[]};
+function filterBar(g,ph,sts=[],flags=[]){
+ return '<div class="filters" role="search"><label class="grow">Buscar<input type="search" data-filter="'+g+'" placeholder="'+e(ph)+'" autocomplete="off"></label>'+
+ (sts.length?'<label>Situação<select data-filter-st="'+g+'"><option value="">Todas</option>'+sts.map(s=>'<option>'+e(s)+'</option>').join('')+'</select></label>':'')+
+ flags.map(([v,t])=>'<label class="tick"><input type="checkbox" data-filter-flag="'+g+'" value="'+v+'"> '+e(t)+'</label>').join('')+
+ '<span class="sub count" data-filter-count="'+g+'" aria-live="polite"></span></div>';
+}
+function applyFilters(){
+ for(const input of document.querySelectorAll('[data-filter]')){
+  const g=input.dataset.filter,f=readFilter(g),words=norm(f.q).split(/\s+/).filter(Boolean);
+  const items=[...document.querySelectorAll('[data-f="'+g+'"]')];let shown=0;
+  for(const el of items){const ok=words.every(w=>(el.dataset.s||'').includes(w))&&(!f.st||el.dataset.st===f.st)&&f.flags.every(x=>(el.dataset.flags||'').split(' ').includes(x));el.hidden=!ok;if(ok)shown++;}
+  const c=document.querySelector('[data-filter-count="'+g+'"]');if(c)c.textContent=words.length||f.st||f.flags.length?shown+' de '+items.length:items.length+' no total';
+ }
+}
+function restoreFilters(){
+ for(const i of document.querySelectorAll('[data-filter]'))i.value=readFilter(i.dataset.filter).q;
+ for(const i of document.querySelectorAll('[data-filter-st]'))i.value=readFilter(i.dataset.filterSt).st;
+ for(const i of document.querySelectorAll('[data-filter-flag]'))i.checked=readFilter(i.dataset.filterFlag).flags.includes(i.value);
+ applyFilters();
+}
+function filterChanged(el){
+ const g=el.dataset?.filter||el.dataset?.filterSt||el.dataset?.filterFlag;if(!g)return false;const f=readFilter(g);
+ if(el.dataset.filter!==undefined)f.q=el.value;else if(el.dataset.filterSt!==undefined)f.st=el.value;
+ else f.flags=[...document.querySelectorAll('[data-filter-flag="'+g+'"]:checked')].map(x=>x.value);
+ applyFilters();return true;
+}
+function home(){
+ const today=csToday(),isG=identity.role==='gestao';
+ const pendingNotes=state.notes.filter(n=>n.stage==='pending').length;
+ const need=csNeeds(state,today),snap=state.csReleases?.[today],current=snap&&snap.fingerprint===need.fingerprint;
+ const active=state.orders.filter(o=>!isTerminal(o)),st=new Map(active.map(o=>[o,status(state,o)]));
+ const count=(...s)=>active.filter(o=>s.includes(st.get(o))).length;
+ const tasks=[],add=(show,n,title,text,go,tn='')=>{if(show&&n)tasks.push({n,title,text,go,tn});};
+ add(can('almoxarifado'),pendingNotes,'NF-e para conferir','Confira as quantidades físicas para liberar o saldo.','Almoxarifado','warn');
+ add(can('almoxarifado'),need.rows.length&&!current?need.rows.length:0,'Itens para contar hoje',snap?'Os pedidos mudaram depois da última liberação. Conte de novo e libere a nova versão.':'Conte o estoque e libere a lista de compras do dia.','Almoxarifado','warn');
+ add(can('compras'),current?snap.rows.filter(r=>r.buy>0).length:0,'Itens para comprar hoje','Lista liberada pelo Almoxarifado.','Compras');
+ add(can('expedicao'),count('Apta para separar'),'Ordens aptas para separar','Há saldo para todas as linhas. Reserve e separe.','Expedição','good');
+ add(can('expedicao'),count('Em separação'),'Em separação','Confirme a expedição quando a mercadoria sair.','Expedição');
+ add(isG,count('Revisar itens @'),'Pedidos com itens @','Defina o produto real de cada item @ para liberar a separação.','Pedidos C&S','warn');
+ add(true,count('Aguardando estoque','Reserva parcial'),'Aguardando estoque','Ordens que ainda dependem de compra ou recebimento.','Expedição');
+ const short=shortages();
+ return installCard()+'<section class="panel home"><h2>Hoje, '+e(new Date().toLocaleDateString('pt-BR',{timeZone:CS_ZONE,weekday:'long',day:'numeric',month:'long'}))+'</h2><p class="sub">O que precisa da sua atenção agora.</p>'+
+ (tasks.length?'<div class="tasks">'+tasks.map(t=>'<button type="button" class="task '+t.tn+'" data-open-cs="'+e(t.go)+'"><b>'+t.n+'</b><span><strong>'+e(t.title)+'</strong><small>'+e(t.text)+'</small></span><i aria-hidden="true">›</i></button>').join('')+'</div>':'<p class="notice release-receipt">Tudo em dia. Nenhuma pendência para o seu setor agora.</p>')+'</section>'+
+ (short.size?'<section class="panel"><h2>Faltas para pedidos em aberto</h2><p class="sub">Quanto falta no estoque disponível para atender todas as ordens que ainda não foram separadas.</p>'+table(['Produto','Unidade','Falta'],[...short].map(([k,q])=>{const p=state.products[k]||{};return '<tr><td>'+e(p.name||k)+'<br><small>'+e(p.code||'')+'</small></td><td>'+e(p.unit||'')+'</td><td><strong>'+quant(q)+'</strong></td></tr>';}))+'</section>':'')+
+ '<section class="panel home-orders"><div class="linehead"><h2>Pedidos ativos</h2><button type="button" class="ghost" data-open-cs="Expedição">Abrir Expedição</button></div>'+(active.length?table(['Ordem','Cliente','Referência','Situação'],active.map(o=>{const s=st.get(o);return '<tr><td>'+e(o.id)+'</td><td>'+e(o.destination)+'</td><td>'+e(o.cs?.ref||'—')+'</td><td>'+pill(s,tone(s))+'</td></tr>';})):'<p class="sub">Nenhum pedido ativo.</p>')+'</section>';
+}
+function romaneio(o,lines=orderLines(o),title='Romaneio de separação e entrega'){
+ const cs=o.cs,info=[['Cliente',cs?.client||o.destination],['CNPJ/CPF',cs?.doc],['Referência',cs?.ref],['Data do pedido',cs?.date],['Endereço de entrega',cs?.address],['Endereço cadastral',cs?.registeredAddress],['Observações',cs?.notes]].filter(([,v])=>v);
+ return '<article class="romaneio"><header><div><strong>NSA Operações</strong><span>'+e(title)+'</span></div><div class="r-id">'+e(o.id)+'</div></header><dl>'+info.map(([k,v])=>'<div><dt>'+e(k)+'</dt><dd>'+e(v)+'</dd></div>').join('')+'</dl>'+
+ (csPending(o)?'<p class="r-warn">Atenção: há itens @ ainda sem produto definido pela Gestão. Eles não aparecem abaixo.</p>':'')+
+ '<table><thead><tr><th>#</th><th>Código</th><th>Produto</th><th class="num">Qtd.</th><th>Entregar em</th><th>Equivale a</th><th>Separado</th><th>Conferido</th></tr></thead><tbody>'+lines.map((l,i)=>{const p=state.products[l.key]||{};return '<tr><td>'+(i+1)+'</td><td>'+e(p.code||'')+'</td><td>'+e(p.name||l.key)+'</td><td class="num"><strong>'+quant(l.qty)+' '+e(p.unit||'')+'</strong></td><td>'+e(presLabel(p))+'</td><td>'+e(convHint(l.key,l.qty).replace(/^= /,''))+'</td><td class="box"></td><td class="box"></td></tr>';}).join('')+'</tbody></table>'+
+ '<p class="r-meta">'+lines.length+' item(ns) · Situação: '+e(status(state,o))+' · Impresso em '+e(new Date().toLocaleString('pt-BR',{timeZone:CS_ZONE}))+(identity?' por '+e(identity.name):'')+'</p>'+
+ '<div class="sign"><div>Separado por</div><div>Conferido por</div><div>Recebido por (nome, documento e data)</div></div></article>';
+}
+function buyListDoc(snap){
+ const rows=snap.rows.filter(r=>r.buy>0);
+ return '<article class="romaneio"><header><div><strong>NSA Operações</strong><span>Lista de compras · '+e(csDay.split('-').reverse().join('/'))+'</span></div><div class="r-id">v'+snap.rev+'</div></header>'+
+ '<table><thead><tr><th>#</th><th>Código</th><th>Item</th><th>Un.</th><th class="num">Solicitado</th><th class="num">Contado</th><th class="num">Comprar</th><th>Comprado</th></tr></thead><tbody>'+rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+e(r.code)+'</td><td>'+e(r.name)+'</td><td>'+e(r.unit)+'</td><td class="num">'+quant(r.demand)+'</td><td class="num">'+quant(r.counted)+'</td><td class="num"><strong>'+quant(r.buy)+'</strong></td><td class="box"></td></tr>').join('')+'</tbody></table>'+
+ '<p class="r-meta">Liberada em '+e(new Date(snap.releasedAt).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+' · '+snap.orderCount+' pedido(s) · Impresso em '+e(new Date().toLocaleString('pt-BR',{timeZone:CS_ZONE}))+'</p></article>';
+}
+function printDoc(html){
+ const area=$('print');area.innerHTML=html;document.body.classList.add('printing');
+ const done=()=>{document.body.classList.remove('printing');area.innerHTML='';window.removeEventListener('afterprint',done);};
+ window.addEventListener('afterprint',done);window.print();
+}
+function render(){
+ if(!identity)return;
+ const active=state.orders.filter(o=>!isTerminal(o));
+ $('metrics').innerHTML=[[state.notes.filter(x=>x.stage==='pending').length,'Notas a conferir','Almoxarifado'],[active.filter(o=>status(state,o)==='Apta para separar').length,'Ordens aptas','Expedição'],[active.length,'Pedidos ativos','Expedição']].map(([n,t,v])=>'<button type="button" class="metric" data-open-cs="'+v+'"><b>'+n+'</b><span>'+t+'</span></button>').join('');
+ const all=can()?tabs.concat('Equipe'):tabs;if(!all.includes(view))view='Início';
+ $('nav').innerHTML=all.map(t=>'<button type="button" data-view="'+t+'" aria-current="'+(view===t)+'">'+t+'</button>').join('');
+ $('view').innerHTML=view==='Início'?home():view==='Compras'?purchases():view==='Pedidos C&S'?csOrdersView():view==='Almoxarifado'?(can('almoxarifado')?nfIntake():'')+csCountView()+'<section class="panel"><h2>Conferência de recebimento</h2><p class="sub">Compare a nota com a contagem física, inclusive se chegou menos que o faturado.</p></section>'+(state.notes.map(n=>noteCard(n,can('almoxarifado'))).join('')||'<p class="sub">Nenhuma nota para conferir. Importe uma pré-entrada em Compras.</p>'):view==='Estoque'?stock()+stockAdjustment():view==='Equipe'&&can()?team():dispatch();
+ if(!['Início','Expedição','Equipe'].includes(view)&&identity?.role==='gestao'){
+  $('view').insertAdjacentHTML('afterbegin','<p class="actions"><a href="#orderManagement">Editar ou cancelar pedidos</a></p>');
+  $('view').insertAdjacentHTML('beforeend',manageOrders());
+ }
+ restoreFilters();
+ if(view==='Equipe'&&linksList===null)void loadLinks();
+}
+function beginCSImport(raw,filename){
+ if(raw.length>220000||raw.split(/\r\n|\r|\n/).length>500)throw Error('TXT acima do limite de importação (até 500 linhas).');csPreview=csParse(raw);csRaw=raw;csRef=filename.replace(/\.txt$/i,'');render();tell('Confira os dados antes de criar a ordem.');void cadStart(csPreview);
+}
+if(typeof document!=='undefined'){
+ document.addEventListener('click',ev=>{
+ const b=ev.target.closest('button');if(!b)return;
+ if(b.dataset.print){const o=state.orders.find(x=>x.id===b.dataset.print);if(o)printDoc(romaneio(o));}
+ if(b.id==='printVisible'){const ids=[...document.querySelectorAll('[data-f="orders"]:not([hidden])')].map(x=>x.dataset.id),list=state.orders.filter(o=>ids.includes(o.id));if(list.length)printDoc(list.map(o=>romaneio(o)).join(''));else tell('Nenhuma ordem na lista para imprimir.',true);}
+ if(b.dataset.printPartial){const {o,lines}=partialLines(b.dataset.printPartial);if(lines.length)printDoc(romaneio(o,lines,'Romaneio de entrega parcial'));else tell('Informe ao menos uma quantidade para imprimir.',true);}
+ if(b.dataset.unmap&&confirm('Remover este vínculo? Os próximos pedidos com esse código voltam a precisar de revisão.'))void perform('unmap',{mapKey:b.dataset.unmap},'Vínculo removido.');
+ if(b.id==='installApp'&&installEvent){installEvent.prompt();installEvent.userChoice.finally(()=>{installEvent=null;render();});}
+ if(b.id==='installHide'){try{localStorage.setItem('nsa-install-ok','1');}catch{}render();}
+ if(b.id==='printBuy'){const snap=state.csReleases?.[csDay];if(snap)printDoc(buyListDoc(snap));}
+ if(b.id==='backupBtn')void downloadBackup();
+ if(b.id==='copyLink'){const url=$('newLinkUrl').value;navigator.clipboard?.writeText(url).then(()=>tell('Link copiado. Agora cole na conversa com a pessoa.'),()=>{$('newLinkUrl').select();tell('Não consegui copiar automaticamente. O link está selecionado: copie manualmente.',true);})??($('newLinkUrl').select(),tell('O link está selecionado: copie manualmente.',true));}
+ if(b.id==='closeLink'){newLink=null;render();}
+ if(b.dataset.revoke&&confirm('Desativar o link de '+b.dataset.name+'? A pessoa perde o acesso na hora.'))void revokeLink(b.dataset.revoke);
+ if(b.id==='logout'&&confirm('Sair deste aparelho? Para entrar de novo você vai precisar do seu link de acesso.')){saveToken('');showLogin('Você saiu. Para entrar de novo, abra o seu link de acesso.');}
+ if(b.dataset.view||b.dataset.openCs){tell('');setView(b.dataset.view||b.dataset.openCs);$('nav').querySelector('[aria-current=true]').focus();}
+ if(b.id==='refresh'&&!busy)void refresh();
+ if(b.id==='audit')void audit();
+ if(b.id==='cadRetry'&&csPreview)void cadStart(csPreview);
+ if(b.id==='csDiscard'){csPreview=null;cadLookup=null;render();tell('Prévia descartada. Nenhum pedido foi criado.');}
+ if(b.dataset.manage){selectedOrder=b.dataset.manage;render();$('manageSelect')?.focus();}
+ if(b.id==='showHistory'){if(historyOpen){historyOpen=false;render();$('showHistory')?.focus();}else void loadHistory();}
+ if(b.id==='firstHistory')void loadHistory();
+ if(b.id==='moreHistory')void loadHistory(historyNext);
+ if(b.id==='editAdd')$('editLines').insertAdjacentHTML('beforeend',orderLine({},true));
+ if(b.hasAttribute('data-remove-line')&&$('editLines').children.length>1)b.closest('.orderline').remove();
+ if(b.id==='addline')$('lines').insertAdjacentHTML('beforeend',orderLine());
+ if(b.id==='remline'&&$('lines').children.length>1)$('lines').lastElementChild.remove();
+ if(b.dataset.reserve)void perform('reserve',{id:b.dataset.reserve},'Mercadoria reservada. A ordem está em separação.');
+ if(b.dataset.ship&&confirm('Confirmar expedição e baixar estas quantidades do saldo?'))void perform('ship',{id:b.dataset.ship},'Expedição registrada. O estoque foi atualizado.');
+ });
+ document.addEventListener('change',ev=>{
+  if(filterChanged(ev.target))return;
+  const selection=ev.target;
+  if(selection.matches('form.check select[name=stockKeys]')){
+   const row=selection.closest('[data-nf-line]'),input=row.querySelector('[data-pack-row] input[name=factors]');
+   if(input){
+    const factor=Number(row.dataset.factor),existing=state.products[selection.value]?.unitsPerPack;
+    input.value=factor||(!row.dataset.evidence&&existing)||(state.products[selection.value]?.closedPack&&!existing?1:'')||'';row.querySelector('[name=unitKeys]').value='';row.querySelector('[data-fd-existing-confirm]').checked=false;row.querySelector('[data-existing-pack]').hidden=!(state.products[selection.value]?.qty>0&&!existing);
+    row.querySelector('[data-pack-source]').textContent=row.dataset.evidence||(existing?'Cadastro já vinculado a '+quant(existing)+' unidades.':'Confira quantas unidades vêm na embalagem.');
+   }
+  }
+  if(selection.matches('select[data-qty-name]')){
+   const row=selection.closest('.editor-row,.orderline'),input=row.querySelector('[name="'+selection.dataset.qtyName+'"]'),unit=selection.selectedOptions[0]?.dataset.unit||selection.dataset.originalUnit||'';
+   row.querySelector('[data-unit-label]').textContent='Quantidade'+(unit?' ('+unit+')':'');
+   input.value='';input.placeholder=unit?'Informe em '+unit:'Informe a quantidade';
+   const removed=row.querySelector('[name=remove]');if(removed)removed.checked=false;
+  }
+  if(ev.target.id==='manageSelect'){selectedOrder=ev.target.value;render();$('manageSelect')?.focus();}if(ev.target.matches('[data-cs-day]')&&ev.target.value){csDay=ev.target.value;render();tell('');}});
+ document.addEventListener('input',ev=>{const field=ev.target;if(filterChanged(field))return;if(field.matches('#csSave input[name=client], #csSave input[name=registeredAddress]'))field.dataset.edited='yes';if(!field.matches('#csCount input[name=count]'))return;
+  state.csDrafts??={};state.csDrafts[csDay]??={};state.csDrafts[csDay][field.dataset.key]=field.value;
+  if(field.hasAttribute('aria-invalid'))csMarkCount(field,true);
+  const fields=Array.from(field.form.querySelectorAll('input[name=count]'));
+  const valid=fields.filter(x=>x.validity.valid).length;
+  $('csCountProgress').textContent=valid+' de '+fields.length+' itens contados';
+  if(valid===fields.length)$('csReleaseError').hidden=true;
+  const td=field.closest('tr').querySelector('[data-short]');
+  td.textContent=field.value===''||!field.validity.valid?'A conferir':quant(round(Math.max(0,Number(td.dataset.demand)-Math.max(0,Number(field.value)-Number(td.dataset.reserved)))));
+
+ });
+ document.addEventListener('submit',async ev=>{
+ ev.preventDefault();const f=ev.target, d=new FormData(f);
+ if(f.id==='csImport'){try{const file=$('csFile').files[0];if(!file||file.size>2e6)throw Error('Selecione um TXT de até 2 MB.');beginCSImport(csDecode(await file.arrayBuffer()),file.name);}catch(err){csPreview=null;render();tell(err.message,true);}}
+ if(f.id==='csSave'&&csPreview){const client=d.get('client').trim(),registeredAddress=d.get('registeredAddress').trim(),auto=cadLookup?.record===csPreview?cadLookup.data:null;
+ await perform('importCS',{raw:csRaw,ref:d.get('ref'),manualDoc:d.get('manualDoc'),client,registeredAddress,address:d.get('address'),review:!!d.get('review'),enriched:!!(auto&&auto.client===client&&auto.registeredAddress===registeredAddress)},'Pedido importado e ordem criada.',()=>{csPreview=null;csRaw='';cadLookup=null;});}
+ if(f.id==='csCount')void csSubmitCount(f);
+ if(f.id==='import'){try{const file=$('xml').files[0];if(!file||file.size>5e6)throw Error('Selecione um XML de até 5 MB.');const note=parseXML(await file.text());await perform('importNF',{note},'Pré-entrada registrada. Os itens aguardam a conferência do Almoxarifado.');}catch(err){tell(err.message,true);}}
+ if(f.classList.contains('check'))await perform('confirmNote',{id:f.dataset.id,counts:d.getAll('counts').map(Number),stockKeys:d.getAll('stockKeys'),factors:d.getAll('factors').map(Number),unitKeys:d.getAll('unitKeys'),existingPacks:[...f.querySelectorAll('[data-nf-line]')].map(row=>!!row.querySelector('[data-fd-existing-confirm]')?.checked)},'Conferência registrada. O estoque compartilhado foi atualizado.');
+ if(f.id==='order')await perform('createOrder',{destination:d.get('destination'),lines:d.getAll('products').map((key,i)=>({key,qty:Number(d.getAll('qty')[i])}))},'Ordem cadastrada.');
+ if(f.id==='cancelOrder'&&confirm('Cancelar o pedido '+f.dataset.id+' e liberar qualquer reserva?'))await perform('cancelOrder',{id:f.dataset.id,reason:d.get('reason')},'Pedido cancelado. O saldo físico não mudou.',()=>{selectedOrder='';});
+ if(f.id==='catalogueProduct')await perform('createProduct',{name:d.get('name'),unit:d.get('unit'),code:d.get('code')},'Produto cadastrado com saldo zero. Agora selecione-o na linha do pedido.');
+ if(f.id==='editOrder'){
+  const payload={id:f.dataset.id,reason:d.get('reason')};
+  if(f.dataset.cs==='yes'){
+   const removed=new Set(d.getAll('remove')),remember=new Set(d.getAll('remember')),quantities=d.getAll('lineQty');
+   const plan=d.getAll('link').map((key,i)=>({key,qty:Number(quantities[i]),removed:removed.has(String(i)),remember:remember.has(String(i))}));
+   const missing=plan.findIndex(l=>!l.removed&&!(l.qty>0));
+   if(missing!==-1){tell('Informe a quantidade da linha '+(missing+1)+' na unidade selecionada.',true);f.querySelectorAll('[name=lineQty]')[missing].focus();return;}
+   Object.assign(payload,{client:d.get('client'),address:d.get('address'),registeredAddress:d.get('registeredAddress'),plan});
+  }else Object.assign(payload,{destination:d.get('destination'),lines:d.getAll('products').map((key,i)=>({key,qty:Number(d.getAll('qty')[i])}))});
+  await perform('editOrder',payload,'Pedido atualizado. Confira a nova situação da reserva.');
+ }
+ if(f.classList.contains('partialShip')){const {o,qtys,lines}=partialLines(f.dataset.id);if(!lines.length){tell('Informe ao menos um item para entregar agora.',true);return;}if(qtys.some(v=>!Number.isFinite(v)||v<0)){tell('Confira as quantidades.',true);return;}
+  if(confirm('Confirmar a entrega parcial de '+o.id+' e baixar estas quantidades do saldo?'))await perform('shipPartial',{id:o.id,qtys},'Entrega parcial registrada. O restante continua no pedido.');}
+ if(f.id==='linkForm')await createLink(d.get('name'),d.get('role'));
+ if(f.id==='loginForm'){const t=tokenFrom(d.get('code'));if(!t){$('loginMsg').hidden=false;$('loginMsg').textContent='Não reconheci o código. Cole o link completo que você recebeu.';return;}saveToken(t);void refresh();}
+ if(f.id==='stockAdjust'&&confirm('Registrar esta contagem como saldo físico total?'))await perform('adjust',{key:d.get('key'),qty:Number(d.get('qty')),reason:d.get('reason')},'Ajuste de saldo registrado.');
+
+ });
+ boot();
+}

@@ -1,0 +1,29 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://*.supabase.co https://brasilapi.com.br; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#0f1d34">
+<meta name="description" content="Ambiente compartilhado de compras, almoxarifado e expedição">
+<title>NSA Operações</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1d34'/%3E%3Ctext x='32' y='41' font-family='Arial' font-weight='700' font-size='22' text-anchor='middle' fill='%23d6f479'%3ENSA%3C/text%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="NSA"><meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="stylesheet" href="app.css">
+<script defer src="config.js"></script><script defer src="cnpj.js"></script><script defer src="cs.js"></script><script defer src="dominio.js"></script><script defer src="app.js"></script></head>
+<body>
+<header class="top"><div class="brand"><b>NSA</b><div><strong>Operações</strong><small>Compras · Almoxarifado · Expedição</small></div></div><div class="who" id="identity"></div></header>
+<main>
+<section id="login" class="panel login" hidden aria-labelledby="loginTitle">
+ <h1 id="loginTitle">Entrar no NSA Operações</h1>
+ <p>Abra o <strong>link de acesso</strong> que a Gestão enviou para você. Se preferir, cole o link ou o código abaixo.</p>
+ <p class="message bad" id="loginMsg" hidden></p>
+ <form id="loginForm"><label>Link ou código de acesso<input name="code" required autocomplete="off" spellcheck="false" placeholder="Cole aqui o link que você recebeu"></label><div class="actions"><button>Entrar</button></div></form>
+ <p class="sub">Não tem link? Peça à Gestão. O link é pessoal: não repasse para outras pessoas.</p>
+</section>
+<div id="app" hidden>
+ <section id="metrics" aria-label="Resumo da operação" class="metrics"></section>
+ <nav aria-label="Setores" id="nav"></nav>
+ <div role="status" id="message" class="message" hidden></div>
+ <section id="view" aria-label="Operação"></section>
+ <footer><span>NSA Operações · ambiente compartilhado</span><button type="button" class="link" id="logout">Sair deste aparelho</button></footer>
+</div>
+</main>
+<div id="print" aria-hidden="true"></div>
+</body></html>
