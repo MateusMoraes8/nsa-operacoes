@@ -83,3 +83,4 @@ nav [aria-current=true]:hover{background:var(--accent-2);color:#fff}
 td .pill{white-space:nowrap}td:first-child{white-space:nowrap}
 @media(max-width:640px){.home-orders th:nth-child(3),.home-orders td:nth-child(3){display:none}}
 .deliveries,.partial{margin:8px 0}.partial form{padding:6px 0}.partial input[type=number]{width:110px}.install{border-color:#9cc2ec;background:#f1f7ff}
+.close-order{background:#125437}.close-order:hover{background:#1a6e48}

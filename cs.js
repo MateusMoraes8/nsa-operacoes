@@ -6,6 +6,7 @@ const stockLinkable=k=>k.startsWith('cs:')||k.startsWith('nsa:')||k.startsWith('
 const isTerminal=o=>o.stage==='shipped'||o.stage==='cancelled';
 const orderDay=o=>o.createdDay||o.cs?.day||o.finishedDay||'';
 function oldOrder(o,today=csToday()){
+ if(o.stage==='shipped'&&o.closedAt)return true; // baixado pela Gestão: sai da tela e vai para o arquivo
  if(!isTerminal(o)||!orderDay(o))return false;
  const midnight=d=>Date.parse(d+'T00:00:00Z');
  return midnight(today)-midnight(orderDay(o))>=30*86400000;
