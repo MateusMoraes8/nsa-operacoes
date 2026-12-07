@@ -442,27 +442,36 @@ function printDoc(html){
 }
 // --- Busca de produtos (substitui as listas de escolha longas) ---
 const pickerCache=new Map();
-function pickerLabel(k){const p=state.products[k];return p?p.name+' — '+presLabel(p)+' · '+p.code:'';}
+function quoteItemList(){
+ const seen=new Set(),out=[];
+ for(const [n,u] of [...(typeof QUOTE_ITEMS!=='undefined'?QUOTE_ITEMS:[]),...(state.quoteExtra||[])]){const k=n+'|'+u;if(!seen.has(k)){seen.add(k);out.push([n,u]);}}
+ return out;
+}
+const quoteKey=(n,u)=>'g:'+u+'|'+n;
+const quoteKeyParse=k=>{if(k.startsWith('new:'))return {name:k.slice(4),unit:''};const i=k.indexOf('|');return {name:k.slice(i+1),unit:k.slice(2,i)};};
+function pickerLabel(k){if(k.startsWith('g:')){const {name,unit}=quoteKeyParse(k);return name+' · '+unit;}if(k.startsWith('new:'))return k.slice(4)+' (item novo)';const p=state.products[k];return p?p.name+' — '+presLabel(p)+' · '+p.code:'';}
 function pickerItems(kind,lineKey,lineUnit){
  const ck=kind+'|'+(lineKey||'')+'|'+revision;if(pickerCache.has(ck))return pickerCache.get(ck);
  const P=Object.entries(state.products),fixed=[];let list;
  if(kind==='nf'){fixed.push({k:lineKey,label:'Código da NF-e (cadastro automático)'});list=P.filter(([k,p])=>k!==lineKey&&stockLinkable(k)&&physical(p)&&sameStockUnit(p.unit,lineUnit));}
  else if(kind==='units'){fixed.push({k:'',label:'Criar unidade ou manter vínculo existente'});list=P.filter(([,p])=>physical(p)&&isEach(p.unit)&&!p.stockKey);}
  else if(kind==='adjust')list=P.filter(([,p])=>physical(p)&&!p.stockKey);
+ else if(kind==='quote'){const out={fixed,items:quoteItemList().map(([n,u])=>({k:quoteKey(n,u),label:n+' · '+u,s:norm(n+' '+u)})).sort((a,b)=>a.label.localeCompare(b.label,'pt-BR'))};pickerCache.set(ck,out);return out;}
  else{if(kind==='link')fixed.push({k:'',label:'Pendente de identificação'});list=P.filter(([,p])=>physical(p));}
  const items=list.map(([k,p])=>({k,label:pickerLabel(k),s:norm(p.name+' '+p.code+' '+p.supplier+' '+p.unit+' '+presLabel(p))})).sort((a,b)=>a.label.localeCompare(b.label,'pt-BR'));
  const out={fixed,items};pickerCache.set(ck,out);return out;
 }
 function picker({name,kind,value='',qtyName='',originalUnit='',required=false,lineKey='',lineUnit='',aria=''}){
  const label=kind==='nf'&&value===lineKey?'Código da NF-e (cadastro automático)':value?pickerLabel(value):kind==='link'?'Pendente de identificação':kind==='units'?'Criar unidade ou manter vínculo existente':'';
- return '<div class="picker" data-kind="'+kind+'" data-line-key="'+e(lineKey)+'" data-line-unit="'+e(lineUnit)+'" data-qty-name="'+e(qtyName)+'" data-original-unit="'+e(originalUnit)+'"'+(required?' data-required':'')+'><input type="hidden" name="'+e(name)+'" value="'+e(value)+'"><input type="search" class="picker-q" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list"'+(aria?' aria-label="'+e(aria)+'"':'')+' placeholder="Digite nome, marca ou código" value="'+e(label)+'" data-label="'+e(label)+'"><ul class="picker-list" role="listbox" hidden></ul></div>';
+ return '<div class="picker" data-kind="'+kind+'" data-line-key="'+e(lineKey)+'" data-line-unit="'+e(lineUnit)+'" data-qty-name="'+e(qtyName)+'" data-original-unit="'+e(originalUnit)+'"'+(required?' data-required':'')+'><input type="hidden" name="'+e(name)+'" value="'+e(value)+'"><input type="search" class="picker-q" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list"'+(aria?' aria-label="'+e(aria)+'"':'')+' placeholder="'+(kind==='quote'?'Digite o item, ex.: arroz 5kg':'Digite nome, marca ou código')+'" value="'+e(label)+'" data-label="'+e(label)+'"><ul class="picker-list" role="listbox" hidden></ul></div>';
 }
 function pickerShow(q){
  const box=q.closest('.picker'),ul=box.querySelector('.picker-list'),{fixed,items}=pickerItems(box.dataset.kind,box.dataset.lineKey,box.dataset.lineUnit);
  const typed=q.value===q.dataset.label?'':q.value,words=norm(typed).split(/\s+/).filter(Boolean);
  const hits=words.length?items.filter(i=>words.every(w=>i.s.includes(w))):items,shown=hits.slice(0,40);
  const li=(i,cls='')=>'<li role="option" class="'+cls+'" data-k="'+e(i.k)+'">'+e(i.label)+'</li>';
- ul.innerHTML=fixed.map(i=>li(i,'fixed')).join('')+shown.map(i=>li(i)).join('')+(hits.length>shown.length?'<li class="more" aria-disabled="true">Mais '+(hits.length-shown.length)+' produto(s): continue digitando para refinar</li>':'')+(!hits.length&&words.length?'<li class="more" aria-disabled="true">Nenhum produto encontrado</li>':'');
+ const extra=box.dataset.kind==='quote'&&typed.trim()&&!hits.some(i=>norm(quoteKeyParse(i.k).name)===norm(typed))?'<li role="option" class="fixed" data-k="'+e('new:'+typed.trim().replace(/\s+/g,' ').toUpperCase())+'">+ Usar "'+e(typed.trim().toUpperCase())+'" como item novo (sem marca)</li>':'';
+ ul.innerHTML=fixed.map(i=>li(i,'fixed')).join('')+shown.map(i=>li(i)).join('')+(hits.length>shown.length?'<li class="more" aria-disabled="true">Mais '+(hits.length-shown.length)+' produto(s): continue digitando para refinar</li>':'')+(!hits.length&&words.length&&!extra?'<li class="more" aria-disabled="true">Nenhum produto encontrado</li>':'')+extra;
  ul.hidden=false;q.setAttribute('aria-expanded','true');
  ul.querySelector('li[data-k]')?.classList.add('active');
 }
@@ -472,6 +481,7 @@ function pickerSet(box,k){
  h.value=k;q.dataset.label=q.value=fixed?fixed.label:pickerLabel(k);pickerClose(box,false);pickerPicked(box,k);
 }
 function pickerPicked(box,k){
+ if(box.dataset.kind==='quote'){const u=box.closest('form')?.querySelector('[name=qunit]');if(u){u.value=quoteKeyParse(k).unit;if(!u.value){u.focus();tell('Item novo: informe a unidade (UN, KG, PT, CX…). Escreva o nome sem marca.');}}return;}
  if(box.dataset.kind==='nf'){
   const row=box.closest('[data-nf-line]'),input=row?.querySelector('[data-pack-row] input[name=factors]');
   if(input){
@@ -547,7 +557,7 @@ function quoteSection(){
  '<div class="qtabs" role="tablist">'+q.categories.map(c=>{const n=q.lines.filter(l=>l.cat===c.name).length;return '<button type="button" role="tab" data-qcat="'+e(c.name)+'" aria-selected="'+(c.name===quoteCat)+'">'+e(c.name)+' <small>('+n+')</small></button>';}).join('')+'</div>'+
  '<details class="qsup"><summary>Fornecedores de '+e(cat.name)+' ('+cat.suppliers.filter(Boolean).length+' de 10) e categorias</summary><form id="quoteCats"><div class="grid">'+cat.suppliers.map((n,i)=>'<label>Fornecedor '+(i+1)+'<input name="s'+i+'" maxlength="40" value="'+e(n)+'"></label>').join('')+'</div><div class="grid">'+q.categories.map((c,i)=>'<label>Categoria '+(i+1)+'<input name="c'+i+'" maxlength="40" value="'+e(c.name)+'"></label>').join('')+'<label>Nova categoria<input name="cnew" maxlength="40" placeholder="Opcional"></label></div><div class="actions"><button>Salvar fornecedores e categorias</button></div></form></details>'+
  '<div class="table-wrap qtable">'+quoteRows(q,cat,false).replace(/^<div class="table-wrap">|<\/div>$/g,'')+'</div>'+
- '<form id="quoteAdd" class="qadd"><label>Adicionar produto em '+e(cat.name)+picker({name:'qkey',kind:'order',value:'',required:true})+'</label><label>Quantidade<input name="qty" type="number" min="0" step="any" inputmode="decimal"></label><div class="actions"><button>Adicionar item</button></div></form>'+
+ '<form id="quoteAdd" class="qadd"><label>Adicionar item em '+e(cat.name)+' <small>(sem marca: a marca vai no campo Marca)</small>'+picker({name:'qkey',kind:'quote',value:'',required:true,aria:'Item sem marca'})+'</label><label>Unidade<input name="qunit" maxlength="12" placeholder="UN, KG, PT…" autocapitalize="characters"></label><label>Quantidade<input name="qty" type="number" min="0" step="any" inputmode="decimal"></label><div class="actions"><button>Adicionar item</button></div></form>'+
  quoteHistoryBox()+'</section>';
 }
 function quoteMailBox(){
@@ -564,7 +574,7 @@ function quoteRowData(tr){
  const val=f=>{const el=tr.querySelector('[data-q="'+f+'"]');if(!el)return undefined;return el.value===''?null:Number(String(el.value).replace(',','.'));};
  const prices=cat.suppliers.map((n,i)=>{const v=val('p'+i);return v===undefined?(l.prices?.[i]??null):v;});
  const ch=tr.querySelector('[data-q="choice"]');
- return {lid:l.lid,cat:l.cat,key:l.key,qty:val('qty'),prices,sale:val('sale'),brand:tr.querySelector('[data-q="brand"]')?.value||'',choice:ch&&ch.value!==''?Number(ch.value):null,reason:tr.querySelector('[data-q="reason"]')?.value||''};
+ return {lid:l.lid,cat:l.cat,key:l.key||'',name:l.name,unit:l.unit,qty:val('qty'),prices,sale:val('sale'),brand:tr.querySelector('[data-q="brand"]')?.value||'',choice:ch&&ch.value!==''?Number(ch.value):null,reason:tr.querySelector('[data-q="reason"]')?.value||''};
 }
 function quoteSave(action,data,msg=''){
  // Salva em fila (uma alteração por vez) e devolve o foco ao mesmo campo depois de redesenhar.
@@ -733,7 +743,7 @@ if(typeof document!=='undefined'){
  if(f.id==='quoteOpen')await perform('quoteOpen',{title:d.get('title'),carry:!!d.get('carry')},'Cotação iniciada.',()=>{quoteHist=null;quoteView=null;quoteMail=null;});
  if(f.id==='quoteCats'&&openQuote()){const q=openQuote(),cats=q.categories.map((c,i)=>({name:(d.get('c'+i)||'').trim()||c.name,suppliers:c.name===quoteCat?Array.from({length:10},(_,j)=>(d.get('s'+j)||'').trim()):c.suppliers}));const nw=(d.get('cnew')||'').trim();if(nw)cats.push({name:nw,suppliers:[]});const idx=q.categories.findIndex(c=>c.name===quoteCat);
   if(await quoteSave('quoteUpdate',{id:q.id,categories:cats},'Fornecedores e categorias salvos.'))quoteCat=(cats[idx]?.name||quoteCat).toUpperCase(),render();}
- if(f.id==='quoteAdd'&&openQuote()){const qty=d.get('qty')===''?null:Number(String(d.get('qty')).replace(',','.'));await quoteSave('quoteLine',{id:openQuote().id,line:{cat:quoteCat,key:d.get('qkey'),qty,prices:[],sale:null,brand:''}},'Item adicionado. Preencha os preços dos fornecedores.');}
+ if(f.id==='quoteAdd'&&openQuote()){const qty=d.get('qty')===''?null:Number(String(d.get('qty')).replace(',','.'));await quoteSave('quoteLine',{id:openQuote().id,line:{cat:quoteCat,key:'',name:quoteKeyParse(d.get('qkey')).name,unit:(d.get('qunit')||'').trim().toUpperCase(),qty,prices:[],sale:null,brand:''}},'Item adicionado. Preencha os preços dos fornecedores.');}
  if(f.id==='linkForm')await createLink(d.get('name'),d.get('role'));
  if(f.id==='loginForm'){const t=tokenFrom(d.get('code'));if(!t){$('loginMsg').hidden=false;$('loginMsg').textContent='Não reconheci o código. Cole o link completo que você recebeu.';return;}saveToken(t);void refresh();}
  if(f.id==='stockAdjust'&&confirm('Registrar esta contagem como saldo físico total?'))await perform('adjust',{key:d.get('key'),qty:Number(d.get('qty')),reason:d.get('reason')},'Ajuste de saldo registrado.');
