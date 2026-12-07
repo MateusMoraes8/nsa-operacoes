@@ -109,16 +109,14 @@ function nfAttribution(n){
  (n.confirmedBy?'<p class="sub">Conferida por <strong>'+e(n.confirmedBy)+'</strong> em '+fmt(n.confirmedAt)+'.</p>':'');
 }
 function nfStockSelect(l,preferred){
- const choices=Object.entries(state.products).filter(([k,p])=>k!==l.key&&stockLinkable(k)&&physical(p)&&sameStockUnit(p.unit,l.unit));
- return '<select aria-label="Cadastro de estoque para '+e(l.name)+'" name="stockKeys"><option value="'+e(l.key)+'">Código da NF-e</option>'+
- choices.map(([k,p])=>'<option value="'+e(k)+'"'+(k===preferred?' selected':'')+'>'+e(p.code+' · '+p.name+' ('+p.unit+')')+'</option>').join('')+'</select>';
+ const ok=preferred===l.key||(state.products[preferred]&&stockLinkable(preferred)&&physical(state.products[preferred])&&sameStockUnit(state.products[preferred].unit,l.unit));
+ return picker({name:'stockKeys',kind:'nf',value:ok?preferred:l.key,lineKey:l.key,lineUnit:l.unit,aria:'Dar entrada em, para '+l.name});
 }
 function nfPackFields(l,p){
  const kind=packKind(l.unit),evidence=packEvidence(l),suggestion=evidence.factor,registered=p?.unitsPerPack||0,value=suggestion||(!evidence.label&&registered)||(p?.closedPack&&!p.stockKey?1:'')||'';
  return '<div data-pack-row><label>Unidades por '+kind+'<input aria-label="Unidades por '+kind+': '+e(l.name)+'" name="factors" type="number" min="1" max="100000" step="1" value="'+e(value)+'"></label>'+
  '<small data-pack-source>' +e(evidence.label||(registered?'Cadastro já vinculado a '+quant(registered)+' unidades.':p?.closedPack?'Cadastro marcado como vendido fechado.':'Confira quantas unidades vêm na embalagem.'))+'</small><small>Use <strong>1</strong> se o '+kind+' é separado e entregue sempre fechado.</small>'+
- '<label>Cadastro em unidade<select aria-label="Cadastro em unidades para '+e(l.name)+'" name="unitKeys"><option value="">Criar unidade ou manter vínculo existente</option>'+
- Object.entries(state.products).filter(([,unit])=>physical(unit)&&isEach(unit.unit)&&!unit.stockKey).map(([k,unit])=>'<option value="'+e(k)+'">'+e(unit.code+' · '+unit.name+' ('+unit.unit+')')+'</option>').join('')+'</select></label><label class="tick" data-existing-pack'+(p?.qty>0&&!p.stockKey?'':' hidden')+'><input type="checkbox" data-fd-existing-confirm> As embalagens em estoque têm a mesma quantidade de unidades</label></div>';
+ '<label>Cadastro em unidade'+picker({name:'unitKeys',kind:'units',value:'',aria:'Cadastro em unidades para '+l.name})+'</label><label class="tick" data-existing-pack'+(p?.qty>0&&!p.stockKey?'':' hidden')+'><input type="checkbox" data-fd-existing-confirm> As embalagens em estoque têm a mesma quantidade de unidades</label></div>';
 }
 function noteCard(n,check=false){
  const pending=n.stage==='pending',diff=!pending&&n.lines.some(l=>l.received!==l.qty),editable=check&&pending;
@@ -145,13 +143,8 @@ function shortages(){
  const out=new Map();for(const [k,q] of need){const miss=round(q-availableBase(state,k));if(miss>0)out.set(k,miss);}return out;
 }
 function stock(){
- const short=shortages(),items=Object.entries(state.products).filter(([,p])=>physical(p));
- return '<section class="panel"><h2>Estoque por produto</h2><p class="sub">O saldo disponível desconta as quantidades reservadas. Fardos e caixas vinculados ao item em unidade mostram o mesmo saldo. A equivalência não conta embalagens lacradas. O custo é o último valor recebido.</p>'+
- filterBar('stock','Produto, código ou fornecedor',[],[['saldo','Só com saldo'],['reservado','Só com reserva'],['falta','Só em falta para pedidos']])+
- table(['Produto','Unidade','Físico','Reservado','Disponível','Falta p/ pedidos','Último custo'],items.map(([k,p])=>{
-  const base=stockBase(state,k),miss=short.get(base)?fromBase(state,k,short.get(base)):0,res=reserved(state,k);
-  const flags=[onHand(state,k)>0?'saldo':'',res>0?'reservado':'',miss>0?'falta':''].join(' ');
-  return '<tr data-f="stock" data-s="'+e(norm(p.name+' '+p.code+' '+p.supplier))+'" data-flags="'+flags+'"><td>'+e(p.name)+'<br><small>'+e(p.supplier)+' · '+e(p.code)+(p.stockKey?' · mesmo saldo, '+quant(p.unitsPerPack)+' UN/embalagem':'')+'</small></td><td>'+e(p.unit)+(p.stockKey?' equiv.':'')+'</td><td>'+quant(onHand(state,k))+'</td><td>'+quant(res)+'</td><td><strong>'+quant(available(state,k))+'</strong></td><td>'+(miss>0?'<span class="pill warn">'+quant(miss)+'</span>':'—')+'</td><td>'+money(p.stockKey&&state.products[p.stockKey]?.cost!=null?state.products[p.stockKey].cost*p.unitsPerPack:p.cost)+'</td></tr>';}))+'</section>';
+ return '<section class="panel"><h2>Estoque por produto</h2><p class="sub">O saldo disponível desconta as quantidades reservadas. Fardos e caixas vinculados ao item em unidade mostram o mesmo saldo. O custo é o último valor recebido.</p>'+
+ filterBar('stock','Nome, marca, código ou fornecedor',[],[['saldo','Só com saldo'],['reservado','Só com reserva'],['falta','Só em falta para pedidos']])+'<div id="stockTable">'+stockTableHTML()+'</div></section>';
 }
 const KIND_NAME={fardo:'Fardo',caixa:'Caixa',pacote:'Pacote',display:'Display',saco:'Saco',bandeja:'Bandeja'};
 function packSuggestion(l){const ev=packEvidence(l),kind=KIND_NAME[packKind(l.unit)]||l.unit;return ev.factor?'1 '+kind.toLowerCase()+' = '+ev.factor+' UN (confirmar na conferência)':ev.label||'Confirmar na conferência';}
@@ -191,7 +184,7 @@ function qtyField(name,quantity,unit,required=false){
  return '<label><span data-unit-label>Quantidade'+(unit?' ('+e(unit)+')':'')+'</span><input type="number" step="0.000001" min="0.000001" max="10000000" '+(required?'required ':'')+'name="'+name+'" value="'+e(quantity)+'"></label>';
 }
 function orderLine(line={},editing=false){
- return '<div class="orderline grid"><label>Produto<select name="products" data-qty-name="qty" required><option value="">Selecione</option>'+stockOptions(line.key)+'</select></label>'+qtyField('qty',line.qty,state.products[line.key]?.unit,true)+(editing?'<div class="actions"><button type="button" class="ghost" data-remove-line>Remover item</button></div>':'')+'</div>';
+ return '<div class="orderline grid"><label>Produto'+picker({name:'products',kind:'order',value:line.key||'',qtyName:'qty',required:true})+'</label>'+qtyField('qty',line.qty,state.products[line.key]?.unit,true)+(editing?'<div class="actions"><button type="button" class="ghost" data-remove-line>Remover item</button></div>':'')+'</div>';
 }
 const STATUSES=['Apta para separar','Em separação','Reserva parcial','Aguardando estoque','Revisar itens @','Expedida'];
 const tone=s=>['Aguardando estoque','Revisar itens @','Reserva parcial'].includes(s)?'warn':s==='Apta para separar'||s==='Expedida'?'good':'';
@@ -256,7 +249,7 @@ function changeCard(o){
  const fields=(name,label,value,max)=>'<label>'+label+'<input name="'+name+'" maxlength="'+max+'" value="'+e(value)+'"></label>';
  const rows=o.cs?csPlan(o).map((l,i)=>{
   const item=o.cs.items[i],key=l.key??(placeholder(item)?'':item.sku),checked=l.removed?' checked':'';
-  return '<div class="editor-row"><p><strong>'+e(item.name)+'</strong> · '+e(item.code)+' · Original: '+quant(item.qty)+' '+e(item.unit)+(placeholder(item)?' '+pill('Item @','warn'):'')+(key&&key!==item.sku&&!l.removed?' '+pill('Substituído','good'):'')+'</p><div class="grid"><label>Produto a entregar<select name="link" data-qty-name="lineQty" data-original-unit="'+e(item.unit)+'"><option value="">Pendente de identificação</option>'+stockOptions(key)+'</select></label>'+qtyField('lineQty',l.qty??item.qty,state.products[key]?.unit||item.unit)+'</div><label class="tick"><input type="checkbox" name="remove" value="'+i+'"'+checked+'> Remover do pedido</label><label class="tick"><input type="checkbox" name="remember" value="'+i+'"'+(state.csMappings?.[csMapKey(item)]||placeholder(item)?' checked':'')+'> Usar este produto sempre que o C&S mandar o código '+e(String(item.code).replace(/^@/,''))+' ('+e(item.unit)+')</label></div>';
+  return '<div class="editor-row"><p><strong>'+e(item.name)+'</strong> · '+e(item.code)+' · Original: '+quant(item.qty)+' '+e(item.unit)+(placeholder(item)?' '+pill('Item @','warn'):'')+(key&&key!==item.sku&&!l.removed?' '+pill('Substituído','good'):'')+'</p><div class="grid"><label>Produto a entregar'+picker({name:'link',kind:'link',value:key||'',qtyName:'lineQty',originalUnit:item.unit})+'</label>'+qtyField('lineQty',l.qty??item.qty,state.products[key]?.unit||item.unit)+'</div><label class="tick"><input type="checkbox" name="remove" value="'+i+'"'+checked+'> Remover do pedido</label><label class="tick"><input type="checkbox" name="remember" value="'+i+'"'+(state.csMappings?.[csMapKey(item)]||placeholder(item)?' checked':'')+'> Usar este produto sempre que o C&S mandar o código '+e(String(item.code).replace(/^@/,''))+' ('+e(item.unit)+')</label></div>';
  }).join(''):'<div id="editLines">'+o.lines.map(l=>orderLine(l,true)).join('')+'</div><div class="actions"><button type="button" id="editAdd" class="ghost">Adicionar item</button></div>';
  return '<article class="card"><h3>'+e(orderLabel(o))+'</h3><div class="actions"><a class="sub" href="#edit-heading">Editar pedido</a><a class="sub" href="#cancel-heading">Cancelar pedido</a></div>'+
  '<h4 id="edit-heading">Editar pedido</h4><form id="editOrder" data-id="'+e(o.id)+'" data-cs="'+(o.cs?'yes':'no')+'">'+(o.cs?
@@ -330,7 +323,7 @@ function csReleasedView(){
 }
 function stockAdjustment(){
  if(!can('almoxarifado')||!Object.keys(state.products).length)return '';
- return '<section class="panel"><h2>Ajustar saldo físico</h2><p class="sub">Use para cadastrar o saldo inicial ou corrigir uma contagem. O ajuste não pode consumir saldo reservado e fica registrado no histórico.</p><form id="stockAdjust" class="grid"><label>Produto<select name="key" required><option value="">Selecione</option>'+Object.entries(state.products).filter(([,p])=>physical(p)&&!p.stockKey).map(([k,p])=>'<option value="'+e(k)+'">'+e(p.code+' · '+p.name+' ('+p.unit+')')+'</option>').join('')+'</select></label><label>Saldo físico total<input type="number" name="qty" min="0" required step="0.000001"></label><label>Motivo<input name="reason" maxlength="160" required placeholder="Ex.: Contagem de abertura"></label><div class="actions"><button>Registrar ajuste</button></div></form></section>';
+ return '<section class="panel"><h2>Ajustar saldo físico</h2><p class="sub">Use para cadastrar o saldo inicial ou corrigir uma contagem. O ajuste não pode consumir saldo reservado e fica registrado no histórico.</p><form id="stockAdjust" class="grid"><label>Produto'+picker({name:'key',kind:'adjust',value:'',required:true})+'</label><label>Saldo físico total<input type="number" name="qty" min="0" required step="0.000001"></label><label>Motivo<input name="reason" maxlength="160" required placeholder="Ex.: Contagem de abertura"></label><div class="actions"><button>Registrar ajuste</button></div></form></section>';
 }
 let newLink=null,linksList=null;
 const fmtDate=v=>v?new Date(v).toLocaleString('pt-BR',{timeZone:CS_ZONE,day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
@@ -386,6 +379,7 @@ function filterBar(g,ph,sts=[],flags=[]){
 }
 function applyFilters(){
  for(const input of document.querySelectorAll('[data-filter]')){
+  if(input.dataset.filter==='stock')continue;
   const g=input.dataset.filter,f=readFilter(g),words=norm(f.q).split(/\s+/).filter(Boolean);
   const items=[...document.querySelectorAll('[data-f="'+g+'"]')];let shown=0;
   for(const el of items){const ok=words.every(w=>(el.dataset.s||'').includes(w))&&(!f.st||el.dataset.st===f.st)&&f.flags.every(x=>(el.dataset.flags||'').split(' ').includes(x));el.hidden=!ok;if(ok)shown++;}
@@ -396,12 +390,14 @@ function restoreFilters(){
  for(const i of document.querySelectorAll('[data-filter]'))i.value=readFilter(i.dataset.filter).q;
  for(const i of document.querySelectorAll('[data-filter-st]'))i.value=readFilter(i.dataset.filterSt).st;
  for(const i of document.querySelectorAll('[data-filter-flag]'))i.checked=readFilter(i.dataset.filterFlag).flags.includes(i.value);
+ if($('stockTable'))$('stockTable').innerHTML=stockTableHTML();
  applyFilters();
 }
 function filterChanged(el){
  const g=el.dataset?.filter||el.dataset?.filterSt||el.dataset?.filterFlag;if(!g)return false;const f=readFilter(g);
  if(el.dataset.filter!==undefined)f.q=el.value;else if(el.dataset.filterSt!==undefined)f.st=el.value;
  else f.flags=[...document.querySelectorAll('[data-filter-flag="'+g+'"]:checked')].map(x=>x.value);
+ if(g==='stock'){const t=$('stockTable');if(t)t.innerHTML=stockTableHTML();return true;}
  applyFilters();return true;
 }
 function home(){
@@ -443,7 +439,77 @@ function printDoc(html){
  const done=()=>{document.body.classList.remove('printing');area.innerHTML='';window.removeEventListener('afterprint',done);};
  window.addEventListener('afterprint',done);window.print();
 }
+// --- Busca de produtos (substitui as listas de escolha longas) ---
+const pickerCache=new Map();
+function pickerLabel(k){const p=state.products[k];return p?p.name+' — '+presLabel(p)+' · '+p.code:'';}
+function pickerItems(kind,lineKey,lineUnit){
+ const ck=kind+'|'+(lineKey||'')+'|'+revision;if(pickerCache.has(ck))return pickerCache.get(ck);
+ const P=Object.entries(state.products),fixed=[];let list;
+ if(kind==='nf'){fixed.push({k:lineKey,label:'Código da NF-e (cadastro automático)'});list=P.filter(([k,p])=>k!==lineKey&&stockLinkable(k)&&physical(p)&&sameStockUnit(p.unit,lineUnit));}
+ else if(kind==='units'){fixed.push({k:'',label:'Criar unidade ou manter vínculo existente'});list=P.filter(([,p])=>physical(p)&&isEach(p.unit)&&!p.stockKey);}
+ else if(kind==='adjust')list=P.filter(([,p])=>physical(p)&&!p.stockKey);
+ else{if(kind==='link')fixed.push({k:'',label:'Pendente de identificação'});list=P.filter(([,p])=>physical(p));}
+ const items=list.map(([k,p])=>({k,label:pickerLabel(k),s:norm(p.name+' '+p.code+' '+p.supplier+' '+p.unit+' '+presLabel(p))})).sort((a,b)=>a.label.localeCompare(b.label,'pt-BR'));
+ const out={fixed,items};pickerCache.set(ck,out);return out;
+}
+function picker({name,kind,value='',qtyName='',originalUnit='',required=false,lineKey='',lineUnit='',aria=''}){
+ const label=kind==='nf'&&value===lineKey?'Código da NF-e (cadastro automático)':value?pickerLabel(value):kind==='link'?'Pendente de identificação':kind==='units'?'Criar unidade ou manter vínculo existente':'';
+ return '<div class="picker" data-kind="'+kind+'" data-line-key="'+e(lineKey)+'" data-line-unit="'+e(lineUnit)+'" data-qty-name="'+e(qtyName)+'" data-original-unit="'+e(originalUnit)+'"'+(required?' data-required':'')+'><input type="hidden" name="'+e(name)+'" value="'+e(value)+'"><input type="search" class="picker-q" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list"'+(aria?' aria-label="'+e(aria)+'"':'')+' placeholder="Digite nome, marca ou código" value="'+e(label)+'" data-label="'+e(label)+'"><ul class="picker-list" role="listbox" hidden></ul></div>';
+}
+function pickerShow(q){
+ const box=q.closest('.picker'),ul=box.querySelector('.picker-list'),{fixed,items}=pickerItems(box.dataset.kind,box.dataset.lineKey,box.dataset.lineUnit);
+ const typed=q.value===q.dataset.label?'':q.value,words=norm(typed).split(/\s+/).filter(Boolean);
+ const hits=words.length?items.filter(i=>words.every(w=>i.s.includes(w))):items,shown=hits.slice(0,40);
+ const li=(i,cls='')=>'<li role="option" class="'+cls+'" data-k="'+e(i.k)+'">'+e(i.label)+'</li>';
+ ul.innerHTML=fixed.map(i=>li(i,'fixed')).join('')+shown.map(i=>li(i)).join('')+(hits.length>shown.length?'<li class="more" aria-disabled="true">Mais '+(hits.length-shown.length)+' produto(s): continue digitando para refinar</li>':'')+(!hits.length&&words.length?'<li class="more" aria-disabled="true">Nenhum produto encontrado</li>':'');
+ ul.hidden=false;q.setAttribute('aria-expanded','true');
+ ul.querySelector('li[data-k]')?.classList.add('active');
+}
+function pickerClose(box,restore=true){const ul=box.querySelector('.picker-list'),q=box.querySelector('.picker-q');ul.hidden=true;q.setAttribute('aria-expanded','false');if(restore)q.value=q.dataset.label;}
+function pickerSet(box,k){
+ const q=box.querySelector('.picker-q'),h=box.querySelector('input[type=hidden]'),fixed=pickerItems(box.dataset.kind,box.dataset.lineKey,box.dataset.lineUnit).fixed.find(i=>i.k===k);
+ h.value=k;q.dataset.label=q.value=fixed?fixed.label:pickerLabel(k);pickerClose(box,false);pickerPicked(box,k);
+}
+function pickerPicked(box,k){
+ if(box.dataset.kind==='nf'){
+  const row=box.closest('[data-nf-line]'),input=row?.querySelector('[data-pack-row] input[name=factors]');
+  if(input){
+   const factor=Number(row.dataset.factor),existing=state.products[k]?.unitsPerPack;
+   input.value=factor||(!row.dataset.evidence&&existing)||(state.products[k]?.closedPack&&!existing?1:'')||'';
+   const u=row.querySelector('.picker[data-kind="units"]');if(u){u.querySelector('input[type=hidden]').value='';const uq=u.querySelector('.picker-q');uq.value=uq.dataset.label='Criar unidade ou manter vínculo existente';}
+   row.querySelector('[data-fd-existing-confirm]').checked=false;row.querySelector('[data-existing-pack]').hidden=!(state.products[k]?.qty>0&&!existing);
+   row.querySelector('[data-pack-source]').textContent=row.dataset.evidence||(existing?'Cadastro já vinculado a '+quant(existing)+' unidades.':'Confira quantas unidades vêm na embalagem.');
+  }
+ }
+ if(box.dataset.qtyName){
+  const row=box.closest('.editor-row,.orderline'),input=row?.querySelector('[name="'+box.dataset.qtyName+'"]'),unit=state.products[k]?.unit||box.dataset.originalUnit||'';
+  if(input){row.querySelector('[data-unit-label]').textContent='Quantidade'+(unit?' ('+unit+')':'');input.value='';input.placeholder=unit?'Informe em '+unit:'Informe a quantidade';}
+  const removed=row?.querySelector('[name=remove]');if(removed)removed.checked=false;
+ }
+}
+// --- Estoque: mostra os produtos com movimento; a busca procura em todos ---
+const STOCK_MAX=200;
+function stockRows(){
+ const f=readFilter('stock'),words=norm(f.q).split(/\s+/).filter(Boolean),short=shortages(),all=Object.entries(state.products).filter(([,p])=>physical(p));
+ const rows=[];let total=0;
+ for(const [k,p] of all){
+  const base=stockBase(state,k),miss=short.get(base)?fromBase(state,k,short.get(base)):0,res=reserved(state,k),have=onHand(state,k);
+  const flags={saldo:have>0,reservado:res>0,falta:miss>0};
+  if(words.length){const s=norm(p.name+' '+p.code+' '+p.supplier+' '+p.unit);if(!words.every(w=>s.includes(w)))continue;}
+  else if(!f.flags.length&&!(flags.saldo||flags.reservado||flags.falta))continue;
+  if(!f.flags.every(x=>flags[x]))continue;
+  total++;if(rows.length<STOCK_MAX)rows.push([k,p,res,miss]);
+ }
+ rows.sort((a,b)=>a[1].name.localeCompare(b[1].name,'pt-BR'));
+ return {rows,total,all:all.length,words:words.length,flags:f.flags.length};
+}
+function stockTableHTML(){
+ const r=stockRows();
+ const note=r.total>STOCK_MAX?'Mostrando '+STOCK_MAX+' de '+r.total+' produtos. Continue digitando para refinar.':r.words||r.flags?r.total+' produto(s) encontrado(s) de '+r.all+'.':'Mostrando '+r.total+' produto(s) com saldo, reserva ou falta. Use a busca para ver qualquer um dos '+r.all+' produtos.';
+ return '<p class="sub" id="stockNote" aria-live="polite">'+e(note)+'</p>'+(r.rows.length?table(['Produto','Unidade','Físico','Reservado','Disponível','Falta p/ pedidos','Último custo'],r.rows.map(([k,p,res,miss])=>'<tr><td>'+e(p.name)+'<br><small>'+e(p.supplier)+' · '+e(p.code)+(p.stockKey?' · mesmo saldo, '+quant(p.unitsPerPack)+' UN/embalagem':'')+'</small></td><td>'+e(p.unit)+(p.stockKey?' equiv.':'')+'</td><td>'+quant(onHand(state,k))+'</td><td>'+quant(res)+'</td><td><strong>'+quant(available(state,k))+'</strong></td><td>'+(miss>0?'<span class="pill warn">'+quant(miss)+'</span>':'—')+'</td><td>'+money(p.stockKey&&state.products[p.stockKey]?.cost!=null?state.products[p.stockKey].cost*p.unitsPerPack:p.cost)+'</td></tr>')):'');
+}
 function render(){
+ pickerCache.clear();
  if(!identity)return;
  const active=state.orders.filter(o=>!isTerminal(o));
  $('metrics').innerHTML=[[state.notes.filter(x=>x.stage==='pending').length,'Notas a conferir','Almoxarifado'],[active.filter(o=>status(state,o)==='Apta para separar').length,'Ordens aptas','Expedição'],[active.length,'Pedidos ativos','Expedição']].map(([n,t,v])=>'<button type="button" class="metric" data-open-cs="'+v+'"><b>'+n+'</b><span>'+t+'</span></button>').join('');
@@ -494,6 +560,7 @@ if(typeof document!=='undefined'){
  if(b.dataset.ship&&confirm('Confirmar expedição e baixar estas quantidades do saldo?'))void perform('ship',{id:b.dataset.ship},'Expedição registrada. O estoque foi atualizado.');
  });
  document.addEventListener('change',ev=>{
+  if(ev.target.classList?.contains('picker-q'))return;
   if(filterChanged(ev.target))return;
   const selection=ev.target;
   if(selection.matches('form.check select[name=stockKeys]')){
@@ -511,7 +578,7 @@ if(typeof document!=='undefined'){
    const removed=row.querySelector('[name=remove]');if(removed)removed.checked=false;
   }
   if(ev.target.id==='manageSelect'){selectedOrder=ev.target.value;render();$('manageSelect')?.focus();}if(ev.target.matches('[data-cs-day]')&&ev.target.value){csDay=ev.target.value;render();tell('');}});
- document.addEventListener('input',ev=>{const field=ev.target;if(filterChanged(field))return;if(field.matches('#csSave input[name=client], #csSave input[name=registeredAddress]'))field.dataset.edited='yes';if(!field.matches('#csCount input[name=count]'))return;
+ document.addEventListener('input',ev=>{const field=ev.target;if(field.classList?.contains('picker-q')){pickerShow(field);return;}if(filterChanged(field))return;if(field.matches('#csSave input[name=client], #csSave input[name=registeredAddress]'))field.dataset.edited='yes';if(!field.matches('#csCount input[name=count]'))return;
   state.csDrafts??={};state.csDrafts[csDay]??={};state.csDrafts[csDay][field.dataset.key]=field.value;
   if(field.hasAttribute('aria-invalid'))csMarkCount(field,true);
   const fields=Array.from(field.form.querySelectorAll('input[name=count]'));
@@ -522,8 +589,19 @@ if(typeof document!=='undefined'){
   td.textContent=field.value===''||!field.validity.valid?'A conferir':quant(round(Math.max(0,Number(td.dataset.demand)-Math.max(0,Number(field.value)-Number(td.dataset.reserved)))));
 
  });
+ document.addEventListener('focusin',ev=>{const q=ev.target;if(q.classList?.contains('picker-q')){pickerShow(q);q.select();}});
+ document.addEventListener('focusout',ev=>{const q=ev.target;if(q.classList?.contains('picker-q'))setTimeout(()=>{if(document.activeElement!==q)pickerClose(q.closest('.picker'));},150);});
+ document.addEventListener('mousedown',ev=>{const li=ev.target.closest?.('.picker-list li[data-k]');if(li){ev.preventDefault();pickerSet(li.closest('.picker'),li.dataset.k);}});
+ document.addEventListener('keydown',ev=>{
+  const q=ev.target;if(!q.classList?.contains('picker-q'))return;const box=q.closest('.picker'),ul=box.querySelector('.picker-list');
+  if(ev.key==='Escape'){pickerClose(box);return;}
+  if(ev.key==='ArrowDown'||ev.key==='ArrowUp'){ev.preventDefault();if(ul.hidden)pickerShow(q);const opts=[...ul.querySelectorAll('li[data-k]')];if(!opts.length)return;let i=opts.findIndex(o=>o.classList.contains('active'));opts[i]?.classList.remove('active');i=ev.key==='ArrowDown'?Math.min(opts.length-1,i+1):Math.max(0,i-1);opts[i].classList.add('active');opts[i].scrollIntoView({block:'nearest'});}
+  if(ev.key==='Enter'){ev.preventDefault();const a=ul.hidden?null:ul.querySelector('li.active[data-k]');if(a)pickerSet(box,a.dataset.k);}
+ });
  document.addEventListener('submit',async ev=>{
  ev.preventDefault();const f=ev.target, d=new FormData(f);
+ const missingPick=[...f.querySelectorAll('.picker[data-required]')].find(p=>!p.querySelector('input[type=hidden]').value);
+ if(missingPick){tell('Escolha o produto: digite parte do nome ou da marca e toque no item da lista.',true);missingPick.querySelector('.picker-q').focus();return;}
  if(f.id==='csImport'){try{const file=$('csFile').files[0];if(!file||file.size>2e6)throw Error('Selecione um TXT de até 2 MB.');beginCSImport(csDecode(await file.arrayBuffer()),file.name);}catch(err){csPreview=null;render();tell(err.message,true);}}
  if(f.id==='csSave'&&csPreview){const client=d.get('client').trim(),registeredAddress=d.get('registeredAddress').trim(),auto=cadLookup?.record===csPreview?cadLookup.data:null;
  await perform('importCS',{raw:csRaw,ref:d.get('ref'),manualDoc:d.get('manualDoc'),client,registeredAddress,address:d.get('address'),review:!!d.get('review'),enriched:!!(auto&&auto.client===client&&auto.registeredAddress===registeredAddress)},'Pedido importado e ordem criada.',()=>{csPreview=null;csRaw='';cadLookup=null;});}

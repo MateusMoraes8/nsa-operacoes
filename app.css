@@ -84,3 +84,10 @@ td .pill{white-space:nowrap}td:first-child{white-space:nowrap}
 @media(max-width:640px){.home-orders th:nth-child(3),.home-orders td:nth-child(3){display:none}}
 .deliveries,.partial{margin:8px 0}.partial form{padding:6px 0}.partial input[type=number]{width:110px}.install{border-color:#9cc2ec;background:#f1f7ff}
 .close-order{background:#125437}.close-order:hover{background:#1a6e48}
+/* busca de produtos */
+.picker{position:relative;min-width:min(100%,260px)}.picker-q{width:100%}
+.picker-list{position:absolute;z-index:30;left:0;right:0;top:100%;margin:2px 0 0;padding:4px;list-style:none;background:#fff;border:1px solid #a5bad2;border-radius:8px;box-shadow:0 8px 24px rgba(17,34,58,.16);max-height:min(320px,50vh);overflow:auto;font-weight:500}
+.picker-list li{padding:8px 10px;border-radius:6px;cursor:pointer;font-size:.92rem;line-height:1.3}
+.picker-list li.active,.picker-list li[data-k]:hover{background:#e5f0fc}.picker-list li.fixed{color:#14518f;font-weight:650;border-bottom:1px solid #e3e9f1}
+.picker-list li.more{cursor:default;color:var(--muted);font-size:.85rem}
+td .picker{min-width:240px}
