@@ -22,7 +22,7 @@ const packSize=(s,k)=>s.products[k]?.unitsPerPack||1;
 const asBase=(s,k,q)=>round(q*packSize(s,k));
 const fromBase=(s,k,q)=>round(q/packSize(s,k));
 const onHand=(s,k)=>fromBase(s,k,s.products[stockBase(s,k)]?.qty||0);
-function holdsFor(o){return o.stage==='reserved'?o.lines:o.stage==='open'?o.holds||[]:[];}
+function holdsFor(o){return o.stage==='reserved'?o.lines:o.stage==='picking'?o.pick?.holds||[]:o.stage==='open'?o.holds||[]:[];}
 function held(o,k){return round(holdsFor(o).filter(l=>l.key===k).reduce((sum,l)=>sum+l.qty,0));}
 function heldBase(s,o,k){return round(holdsFor(o).reduce((sum,l)=>sum+(stockBase(s,l.key)===k?asBase(s,l.key,l.qty):0),0));}
 function reservedBase(s,k){return round(s.orders.reduce((sum,o)=>sum+heldBase(s,o,k),0));}
@@ -50,9 +50,10 @@ function packEvidence(l){
 }
 function status(s,o){
  if(o.stage==='cancelled')return 'Cancelado';
- if(o.stage==='shipped')return 'Expedida';
+ if(o.stage==='shipped')return 'Pronto para entrega';
  if(csPending(o))return 'Revisar itens @';
  if(o.stage==='reserved')return 'Em separação';
+ if(o.stage==='picking')return o.pick?.waiting?'Separado com falta':'Em separação';
  const lines=orderLines(o),valid=lines.every(l=>physical(s.products[l.key])&&(!s.products[stockBase(s,l.key)].sharedPackStock||Number.isInteger(asBase(s,l.key,l.qty))));
  if(lines.length&&valid&&asStockLines(s,lines).every(l=>round(availableBase(s,l.key)+heldBase(s,o,l.key))>=l.qty))return 'Apta para separar';
  return o.holds?.length?'Reserva parcial':'Aguardando estoque';
@@ -156,4 +157,91 @@ function shipPartial(s,id,qtys){
  o.delivered=sumLines([...(o.delivered||[]),...send]);(o.deliveries??=[]).push({at,lines:send,partial:true});
  if(!o.lines.length){o.stage='shipped';o.shippedAt=at;o.finishedDay=csToday();delete o.holds;}
  return send;
+}
+
+// ===== Separação por checkout (leitura de código de barras) =====
+// Código de barras: só dígitos/letras; GTIN (8, 12, 13 ou 14 dígitos) precisa ter o dígito verificador certo.
+function barcodeNorm(v){return String(v??'').replace(/\s+/g,'').toUpperCase();}
+function gtinValid(c){
+ if(!/^\d+$/.test(c)||![8,12,13,14].includes(c.length))return false;
+ const d=c.split('').map(Number),check=d.pop();let sum=0;
+ d.reverse().forEach((n,i)=>{sum+=n*(i%2?1:3);});
+ return (10-sum%10)%10===check;
+}
+function barcodeOK(c){
+ if(!/^[0-9A-Z.\-]{4,40}$/.test(c))return false;
+ if(/^\d+$/.test(c)&&[8,12,13,14].includes(c.length))return gtinValid(c);
+ return true;
+}
+// Quanto um item bipado (produto pk, quantidade q na unidade dele) vale na unidade da linha do pedido (lk).
+// Embalagens e unidades se convertem pelas unidades por embalagem; KG, LT etc. só com a mesma unidade.
+function pickEquiv(s,lk,pk,q){
+ const lp=s.products[lk],pp=s.products[pk];if(!lp||!pp)return null;
+ const counted=u=>isPack(u)||isEach(u);
+ if(counted(lp.unit)&&counted(pp.unit))return round(q*packSize(s,pk)/packSize(s,lk));
+ if(String(lp.unit).toUpperCase()===String(pp.unit).toUpperCase())return round(q);
+ return null;
+}
+function pickDone(s,o){return o.lines.map((l,i)=>round((o.pick?.items||[]).filter(it=>it.line===i).reduce((v,it)=>v+(pickEquiv(s,l.key,it.key,it.qty)||0),0)));}
+function pickComplete(s,o){const d=pickDone(s,o);return o.lines.every((l,i)=>d[i]>=round(l.qty-1e-6));}
+// Reserva durante a separação: o que já foi bipado + o que ainda falta dos produtos pedidos pelo cliente.
+function pickHolds(s,o){
+ const d=pickDone(s,o);
+ return sumLines([...(o.pick?.items||[]).map(it=>({key:it.key,qty:it.qty})),...o.lines.map((l,i)=>({key:l.key,qty:Math.max(0,round(l.qty-d[i]))})).filter(l=>l.qty>0)]);
+}
+function pickRefresh(s,o){o.pick.holds=pickHolds(s,o);}
+function pickStart(s,id,by){
+ const o=s.orders.find(x=>x.id===id);
+ if(!o||!['open','reserved','picking'].includes(o.stage))throw Error('Este pedido não pode ser separado agora.');
+ if(csPending(o))throw Error('A Gestão precisa revisar os itens @ antes da separação.');
+ if(!o.lines.length)throw Error('O pedido não tem itens para separar.');
+ if(o.stage!=='picking'){o.stage='picking';delete o.holds;o.pick={by,at:new Date().toISOString(),items:[]};pickRefresh(s,o);}
+ return o;
+}
+function pickAdd(s,id,line,key,q,code,by){
+ const o=s.orders.find(x=>x.id===id);
+ if(!o||o.stage!=='picking')throw Error('Toque em "Separar por checkout" antes de bipar.');
+ const l=o.lines[line];if(!Number.isInteger(line)||!l)throw Error('Escolha o item do pedido que está separando.');
+ const p=s.products[key];if(!physical(p))throw Error('Produto não encontrado no estoque.');
+ if(!(q>0))throw Error('Informe a quantidade separada.');
+ const eq=pickEquiv(s,l.key,key,q);
+ if(eq==null)throw Error(p.name+' ('+p.unit+') não pode substituir '+s.products[l.key].name+' ('+s.products[l.key].unit+'): unidades diferentes.');
+ const done=pickDone(s,o)[line],left=round(l.qty-done);
+ if(round(done+eq)>round(l.qty+1e-6))throw Error('Passou da quantidade pedida. Faltam só '+left+' '+s.products[l.key].unit+' neste item.');
+ const base=stockBase(s,key),mine=round((o.pick.items||[]).filter(it=>stockBase(s,it.key)===base).reduce((v,it)=>v+asBase(s,it.key,it.qty),0)+asBase(s,key,q));
+ const others=round(reservedBase(s,base)-heldBase(s,o,base)),free=round((s.products[base]?.qty||0)-others);
+ if(s.products[base]?.sharedPackStock&&!Number.isInteger(asBase(s,key,q)))throw Error(p.name+': a quantidade precisa fechar em unidades inteiras.');
+ if(mine>free)throw Error(p.name+': o saldo do sistema não cobre essa quantidade (disponível: '+Math.max(0,fromBase(s,key,round(free-mine+asBase(s,key,q))))+' '+p.unit+'). Peça à Gestão para conferir o saldo.');
+ const item={id:crypto.randomUUID().slice(0,8),line,key,qty:round(q),code:code||'',by,at:new Date().toISOString()};
+ o.pick.items.push(item);delete o.pick.waiting;pickRefresh(s,o);
+ return item;
+}
+function pickDel(s,id,itemId){
+ const o=s.orders.find(x=>x.id===id);if(!o||o.stage!=='picking')throw Error('Este pedido não está em separação.');
+ const i=o.pick.items.findIndex(it=>it.id===itemId);if(i<0)throw Error('Item já apagado.');
+ const [gone]=o.pick.items.splice(i,1);delete o.pick.waiting;pickRefresh(s,o);return gone;
+}
+// Baixa o estoque do que foi bipado e deixa o pedido "Pronto para entrega".
+function pickShip(s,o,by,short){
+ const items=o.pick.items;if(!items.length)throw Error('Nada foi separado ainda. Para não entregar nada, cancele o pedido.');
+ const lines=sumLines(items.map(it=>({key:it.key,qty:it.qty})));
+ for(const l of asStockLines(s,lines)){const p=s.products[l.key];if(p.qty<l.qty)throw Error(p.name+': o saldo do sistema ('+p.qty+') é menor do que o separado ('+l.qty+'). Peça à Gestão para conferir o saldo.');if(p.sharedPackStock&&!Number.isInteger(l.qty))throw Error(p.name+': a separação precisa fechar em unidades inteiras.');}
+ for(const l of asStockLines(s,lines))s.products[l.key].qty=round(s.products[l.key].qty-l.qty);
+ const at=new Date().toISOString(),done=pickDone(s,o);
+ const missing=o.lines.map((l,i)=>({key:l.key,qty:round(l.qty-done[i])})).filter(l=>l.qty>0);
+ o.delivered=sumLines([...(o.delivered||[]),...lines]);
+ (o.deliveries??=[]).push({at,by,lines,checkout:true,...(short?{short:true,missing}:{})});
+ o.picked={by:o.pick.by,startedAt:o.pick.at,items,finishedBy:by,finishedAt:at,...(short?{missing,releasedBy:by}:{})};
+ delete o.pick;o.stage='shipped';o.shippedAt=at;o.finishedDay=csToday();
+ return {lines,missing};
+}
+function pickFinish(s,id,by){
+ const o=s.orders.find(x=>x.id===id);if(!o||o.stage!=='picking')throw Error('Este pedido não está em separação.');
+ if(pickComplete(s,o))return {done:true,...pickShip(s,o,by,false)};
+ o.pick.waiting=true;o.pick.waitingAt=new Date().toISOString();o.pick.waitingBy=by;
+ return {done:false};
+}
+function pickRelease(s,id,by){
+ const o=s.orders.find(x=>x.id===id);if(!o||o.stage!=='picking')throw Error('Este pedido não está em separação.');
+ return {done:true,...pickShip(s,o,by,!pickComplete(s,o))};
 }

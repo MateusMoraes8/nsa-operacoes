@@ -100,3 +100,26 @@ td .picker{min-width:240px}
 .qadd{display:grid;grid-template-columns:minmax(260px,2fr) minmax(120px,1fr) auto;gap:10px;align-items:end;margin-top:10px}.qsup,.qhist{margin:10px 0}.qhist>summary,.qsup>summary{font-weight:650}
 #quoteMailText{width:100%;font:13px ui-monospace,monospace}
 @media(max-width:640px){.qadd{grid-template-columns:1fr}}
+/* Separação por checkout */
+.pick-sum{margin:8px 0;font-size:.95rem}
+.pick .pick-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0 14px}
+.pick .big{font-size:1.1rem;padding:14px 22px;min-height:52px}
+.pick-type{display:flex;gap:6px;flex:1;min-width:240px}.pick-type input{flex:1;font-size:1rem}
+.pick-pend{border:2px solid var(--accent-2);border-radius:var(--radius);padding:12px;margin:0 0 14px;background:#f5f9ff}
+.pick-lines{display:grid;gap:10px}
+.pick-line{border:1px solid var(--line);border-radius:var(--radius);background:var(--card);overflow:hidden}
+.pick-line.sel{border:2px solid var(--accent-2);box-shadow:0 0 0 3px #d8e6f7}
+.pick-line.full{border-color:#7cc49c}.pick-line.full .pick-head b{color:var(--good)}
+.pick-head{all:unset;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;padding:12px;cursor:pointer}
+.pick-head span{display:flex;flex-direction:column}.pick-head b{font-size:1.15rem;white-space:nowrap}
+.pick-line .bar{height:6px;background:#e6ecf4}.pick-line .bar i{display:block;height:100%;background:#2e8b57}
+.pick-items{list-style:none;margin:0;padding:0 12px 10px}
+.pick-items li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px dashed var(--line)}
+.pick-foot{margin-top:14px}
+.scan{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:1000;display:flex;align-items:center;justify-content:center}
+.scan-in{position:relative;width:min(560px,100vw);text-align:center;color:#fff;padding:12px}
+.scan video{width:100%;max-height:70vh;border-radius:12px;background:#000;object-fit:cover}
+.scan-aim{position:absolute;left:12%;right:12%;top:38%;height:22%;border:3px solid var(--lime);border-radius:10px;pointer-events:none}
+.scan p{margin:10px 0}.scan .ghost{background:#fff;color:var(--ink)}
+.flags{list-style:none;padding:0;display:grid;gap:6px}.flags li{display:flex;gap:8px;align-items:center}
+.pick-head:hover,.pick-head:focus,.pick-head:active{background:#f5f9ff;color:inherit}.pick-head:focus-visible{outline:3px solid var(--accent-2);outline-offset:-3px}
