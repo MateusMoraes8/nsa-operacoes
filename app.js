@@ -135,7 +135,9 @@ function noteCard(n,check=false){
 function nfIntake(){
  return '<section class="panel"><h2>Pré-entrada de NF-e</h2><p class="sub">Quando a mercadoria chegar, importe o XML da nota e depois confira as quantidades físicas. A pré-entrada não libera estoque.</p><form id="import" class="actions"><label>XML da nota fiscal<input required type="file" id="xml" accept=".xml,text/xml,application/xml"></label><button>Registrar pré-entrada</button></form></section>';
 }
-function purchases(){return quoteSection()+csReleasedView()+(can('compras')?nfIntake():'')+'<h2>Notas registradas</h2>'+(state.notes.map(n=>noteCard(n)).join('')||'<p class="sub">Nenhuma pré-entrada registrada.</p>');}
+// Em Compras o histórico de notas fica recolhido (a conferência é no Almoxarifado); abre só se a pessoa quiser.
+let buyNotesOpen=false;
+function purchases(){const n=state.notes.length;return quoteSection()+csReleasedView()+(can('compras')?nfIntake():'')+'<details class="panel buy-notes" id="buyNotes"'+(buyNotesOpen?' open':'')+'><summary><strong>Ver notas de entrada ('+n+')</strong> <small class="sub">histórico de compras recebidas: fornecedor, quantidades e custo</small></summary>'+(state.notes.map(n=>noteCard(n)).join('')||'<p class="sub">Nenhuma nota de entrada registrada.</p>')+'</details>';}
 function shortages(){
  const need=new Map();
  for(const o of state.orders){if(o.stage!=='open')continue;
@@ -815,6 +817,7 @@ if(typeof document!=='undefined'){
   if(ev.key==='ArrowDown'||ev.key==='ArrowUp'){ev.preventDefault();if(ul.hidden)pickerShow(q);const opts=[...ul.querySelectorAll('li[data-k]')];if(!opts.length)return;let i=opts.findIndex(o=>o.classList.contains('active'));opts[i]?.classList.remove('active');i=ev.key==='ArrowDown'?Math.min(opts.length-1,i+1):Math.max(0,i-1);opts[i].classList.add('active');opts[i].scrollIntoView({block:'nearest'});}
   if(ev.key==='Enter'){ev.preventDefault();const a=ul.hidden?null:ul.querySelector('li.active[data-k]');if(a)pickerSet(box,a.dataset.k);}
  });
+ document.addEventListener('toggle',ev=>{if(ev.target.id==='buyNotes')buyNotesOpen=ev.target.open;},true);
  document.addEventListener('submit',async ev=>{
  ev.preventDefault();const f=ev.target, d=new FormData(f);
  const missingPick=[...f.querySelectorAll('.picker[data-required]')].find(p=>!p.querySelector('input[type=hidden]').value);

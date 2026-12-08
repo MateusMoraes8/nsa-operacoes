@@ -123,3 +123,4 @@ td .picker{min-width:240px}
 .scan p{margin:10px 0}.scan .ghost{background:#fff;color:var(--ink)}
 .flags{list-style:none;padding:0;display:grid;gap:6px}.flags li{display:flex;gap:8px;align-items:center}
 .pick-head:hover,.pick-head:focus,.pick-head:active{background:#f5f9ff;color:inherit}.pick-head:focus-visible{outline:3px solid var(--accent-2);outline-offset:-3px}
+.buy-notes>summary{cursor:pointer;padding:4px 0;list-style:revert}.buy-notes[open]>summary{margin-bottom:12px}
