@@ -562,7 +562,7 @@ function quoteSection(){
 }
 function quoteMailBox(){
  const m=quoteMail;
- return '<div class="notice" id="quoteMailBox"><h3>Envio automático ainda não configurado</h3><p>Enquanto o e-mail do servidor não é configurado, você pode enviar pelo seu e-mail: o texto já está pronto.</p><div class="actions"><a class="button" href="'+e('mailto:'+m.to+'?subject='+encodeURIComponent(m.subject)+'&body='+encodeURIComponent(m.text.slice(0,1800)))+'">Abrir no meu e-mail</a><button type="button" class="ghost" id="quoteMailCopy">Copiar texto</button><button type="button" class="ghost" id="quoteMailClose">Fechar</button></div><textarea id="quoteMailText" readonly rows="6">'+e(m.text)+'</textarea></div>';
+ return '<div class="notice" id="quoteMailBox">'+(m.failed?'<h3>O e-mail automático não saiu desta vez</h3><p>Tente <strong>Enviar para licitação</strong> de novo em alguns instantes. Se continuar, avise o Claude; enquanto isso, dá para enviar pelo seu e-mail (só texto, sem a tabela):</p>':'<h3>Envio automático ainda não configurado</h3><p>Enquanto o e-mail do servidor não é configurado, você pode enviar pelo seu e-mail: o texto já está pronto.</p>')+'<div class="actions"><a class="button" href="'+e('mailto:'+m.to+'?subject='+encodeURIComponent(m.subject)+'&body='+encodeURIComponent(m.text.slice(0,1800)))+'">Abrir no meu e-mail</a><button type="button" class="ghost" id="quoteMailCopy">Copiar texto</button><button type="button" class="ghost" id="quoteMailClose">Fechar</button></div><textarea id="quoteMailText" readonly rows="6">'+e(m.text)+'</textarea></div>';
 }
 function quoteHistoryBox(){
  return '<details class="qhist" id="quoteHist"'+(quoteHist?' open':'')+'><summary>Cotações anteriores</summary>'+(quoteHist?(quoteHist.length?table(['Cotação','Nome','Aberta','Encerrada','Itens',''],quoteHist.map(h=>'<tr><td>'+e(h.id)+'</td><td>'+e(h.title)+'</td><td>'+e(fmtDate(h.openedAt))+'</td><td>'+e(fmtDate(h.closed_at))+'<br><small>'+e(h.closedBy||'')+'</small></td><td>'+h.lines+'</td><td><button type="button" class="ghost small" data-qview="'+e(h.id)+'">Ver</button></td></tr>')):'<p class="sub">Nenhuma cotação encerrada ainda.</p>'):'<p class="sub">Carregando…</p>')+
@@ -604,7 +604,7 @@ function quoteCsv(q){
 async function quoteSend(id){
  if(busy)return;busy=true;
  try{const {res,out}=await api('/quote-send',{method:'POST',body:JSON.stringify({id})});
-  if(res.status===501&&out.notConfigured){quoteMail=out.mail;render();$('quoteMailBox')?.scrollIntoView({block:'center'});return;}
+  if(res.status===501&&out.notConfigured){quoteMail={...out.mail,failed:!!out.failed};render();$('quoteMailBox')?.scrollIntoView({block:'center'});return;}
   if(!res.ok)throw Error(out.error);
   tell(out.count+' item(ns) enviados para '+out.to+'.');await refresh();
  }catch(err){tell(err.message,true);}finally{busy=false;}
