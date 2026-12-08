@@ -27,6 +27,9 @@ let state={products:{},notes:[],orders:[],members:{},csReleases:{},csDrafts:{}},
 const names={gestao:'Gestão',compras:'Compras',almoxarifado:'Almoxarifado',expedicao:'Expedição',operacoes:'Estoque, Almoxarifado e Expedição',revogado:'Revogado'};
 const can=(...roles)=>identity?.role==='gestao'||roles.includes(identity?.role)||(identity?.role==='operacoes'&&roles.some(r=>r==='almoxarifado'||r==='expedicao'));
 const tabs=['Início','Pedidos C&S','Compras','Almoxarifado','Estoque','Expedição'];
+// Quem trabalha no galpão (Regis, Tiago) vê só as abas da operação; Pedidos C&S e Compras ficam com Gestão e Compras.
+const FLOOR_TABS=['Início','Almoxarifado','Estoque','Expedição'];
+const tabsFor=role=>['operacoes','expedicao','almoxarifado'].includes(role)?FLOOR_TABS:tabs;
 let csPreview=null,csRef='',csDay=csToday(),csFingerprint='',cadLookup=null;
 const cadFallback='Consulta automática indisponível para este documento. Você pode preencher o nome e o endereço manualmente.';
 function cadFields(){return document.querySelector('#csSave');}
@@ -137,7 +140,7 @@ function nfIntake(){
 }
 // Em Compras o histórico de notas fica recolhido (a conferência é no Almoxarifado); abre só se a pessoa quiser.
 let buyNotesOpen=false;
-function purchases(){const n=state.notes.length;return quoteSection()+csReleasedView()+(can('compras')?nfIntake():'')+'<details class="panel buy-notes" id="buyNotes"'+(buyNotesOpen?' open':'')+'><summary><strong>Ver notas de entrada ('+n+')</strong> <small class="sub">histórico de compras recebidas: fornecedor, quantidades e custo</small></summary>'+(state.notes.map(n=>noteCard(n)).join('')||'<p class="sub">Nenhuma nota de entrada registrada.</p>')+'</details>';}
+function purchases(){const n=state.notes.length;return quoteSection()+csReleasedView()+'<details class="panel buy-notes" id="buyNotes"'+(buyNotesOpen?' open':'')+'><summary><strong>Ver notas de entrada ('+n+')</strong> <small class="sub">histórico de compras recebidas: fornecedor, quantidades e custo</small></summary>'+(state.notes.map(n=>noteCard(n)).join('')||'<p class="sub">Nenhuma nota de entrada registrada.</p>')+'</details>';}
 function shortages(){
  const need=new Map();
  for(const o of state.orders){if(o.stage!=='open')continue;
@@ -296,7 +299,7 @@ function csCountView(){
  const status=snap?(unchanged?pill('Liberada para Compras · versão '+snap.rev,'good'):pill('Nova conferência necessária','warn')):pill('Ainda não liberada','warn');
  const receipt=snap?'<section id="csReceipt" class="notice '+(unchanged?'release-receipt':'')+'" tabindex="-1"><h3>'+(unchanged?'Lista liberada para Compras':'Última lista liberada (desatualizada)')+'</h3><p>Versão '+snap.rev+' · '+e(new Date(snap.releasedAt).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+' · '+snap.orderCount+' pedido(s). '+snap.rows.filter(r=>r.buy>0).length+' item(ns) para comprar · '+snap.rows.filter(r=>r.newlyReserved>0).length+' produto(s) com nova reserva.</p><button type="button" class="ghost" data-open-cs="Compras">Ver lista em Compras</button></section>':'';
  if(!can('almoxarifado'))return '<section class="panel"><h2>Contagem para compras</h2><p>Somente o Almoxarifado e a Gestão podem liberar a lista.</p></section>';
- const empty='<p class="sub">Nenhum item físico para contar nessa data. Importe um pedido ou peça à Gestão para revisar os itens @.</p><div class="actions"><button type="button" data-open-cs="Pedidos C&S">Abrir Pedidos C&S</button></div>';
+ const empty='<p class="sub">Nenhum item físico para contar nessa data. Importe um pedido ou peça à Gestão para revisar os itens @.</p>'+(tabsFor(identity?.role).includes('Pedidos C&S')?'<div class="actions"><button type="button" data-open-cs="Pedidos C&S">Abrir Pedidos C&S</button></div>':'');
  return '<section class="panel"><h2 tabindex="-1" id="csCountHeading">Contagem para compras</h2><p class="sub">Informe a quantidade física de cada item, inclusive <strong>0</strong> se não houver saldo. Ao liberar a lista, o saldo conferido que também existe no sistema é reservado para os pedidos mais antigos do dia. O restante vai para Compras. Fardos e caixas vinculados aparecem na contagem em unidades; conte a mercadoria uma vez só. Se a contagem divergir do saldo do sistema, confira notas, expedições e ajustes. Itens @ aguardam a Gestão.</p><div class="actions">'+csDayField()+pill(list.count+' pedido(s) em aberto')+status+'</div>'+
  (list.rows.length?'<form id="csCount" novalidate>'+table(['Item','Solicitado','Reservado para outros dias','Saldo no sistema','Qtd. física contada','Falta comprar'],list.rows.map((r,i)=>{
  const current=state.csDrafts?.[csDay]?.[r.key]??'';
@@ -621,9 +624,9 @@ function render(){
  if(!identity)return;
  const active=state.orders.filter(o=>!isTerminal(o));
  $('metrics').innerHTML=[[state.notes.filter(x=>x.stage==='pending').length,'Notas a conferir','Almoxarifado'],[active.filter(o=>status(state,o)==='Apta para separar').length,'Ordens aptas','Expedição'],[active.length,'Pedidos ativos','Expedição']].map(([n,t,v])=>'<button type="button" class="metric" data-open-cs="'+v+'"><b>'+n+'</b><span>'+t+'</span></button>').join('');
- const all=can()?tabs.concat('Equipe'):tabs;if(!all.includes(view))view='Início';
+ const all=can()?tabs.concat('Equipe'):tabsFor(identity.role);if(!all.includes(view))view='Início';
  $('nav').innerHTML=all.map(t=>'<button type="button" data-view="'+t+'" aria-current="'+(view===t)+'">'+t+'</button>').join('');
- $('view').innerHTML=view==='Início'?home():view==='Estoque'?stock()+stockAdjustment()+barcodePanel():view==='Compras'?purchases():view==='Pedidos C&S'?csOrdersView():view==='Almoxarifado'?(can('almoxarifado')?nfIntake():'')+csCountView()+'<section class="panel"><h2>Conferência de recebimento</h2><p class="sub">Compare a nota com a contagem física, inclusive se chegou menos que o faturado.</p></section>'+(state.notes.map(n=>noteCard(n,can('almoxarifado'))).join('')||'<p class="sub">Nenhuma nota para conferir. Importe uma pré-entrada em Compras.</p>'):view==='Estoque'?stock()+stockAdjustment():view==='Equipe'&&can()?team():dispatch();
+ $('view').innerHTML=view==='Início'?home():view==='Estoque'?stock()+stockAdjustment()+barcodePanel():view==='Compras'?purchases():view==='Pedidos C&S'?csOrdersView():view==='Almoxarifado'?(can('almoxarifado')?nfIntake():'')+csCountView()+'<section class="panel"><h2>Conferência de recebimento</h2><p class="sub">Compare a nota com a contagem física, inclusive se chegou menos que o faturado.</p></section>'+(state.notes.map(n=>noteCard(n,can('almoxarifado'))).join('')||'<p class="sub">Nenhuma nota para conferir. Importe o XML da nota acima quando a mercadoria chegar.</p>'):view==='Estoque'?stock()+stockAdjustment():view==='Equipe'&&can()?team():dispatch();
  if(!['Início','Expedição','Equipe'].includes(view)&&identity?.role==='gestao'){
   $('view').insertAdjacentHTML('afterbegin','<p class="actions"><a href="#orderManagement">Editar ou cancelar pedidos</a></p>');
   $('view').insertAdjacentHTML('beforeend',manageOrders());
