@@ -329,13 +329,36 @@ function csReleasedView(){
 }
 
 // Gestão marca na lista o que já foi comprado. O estoque continua entrando só pela nota (Almoxarifado).
-function buyTable(rows){
- const book=state.csBought?.[csDay]||{},G=identity?.role==='gestao',done=rows.filter(r=>book[r.key]).length;
+function buyTable(all){
+ const snap=state.csReleases?.[csDay],book=state.csBought?.[csDay]||{},G=identity?.role==='gestao';
+ const arrived=nfArrivals(snap?.releasedAt),full=r=>{const a=arrived.get(r.key);return a&&a.qty>=r.buy-1e-6;};
+ const rows=all.filter(r=>!full(r)),gone=all.filter(full);
  const nowQty=k=>quant(state.products[k]?.qty||0)+' '+e(state.products[k]?.unit||'');
+ const goneBox=gone.length?'<details class="buy-gone"><summary>Ver itens que já chegaram pela nota ('+gone.length+')</summary>'+table(['Item','Comprar','Chegou'],gone.map(r=>{const a=arrived.get(r.key);return '<tr><td>'+e(r.name)+'</td><td>'+quant(r.buy)+' '+e(r.unit)+'</td><td>'+quant(a.qty)+' '+e(r.unit)+' · NF '+e(a.notes.join(', '))+'</td></tr>';}))+'</details>':'';
+ if(!rows.length)return '<p class="notice release-receipt">✔ Todos os '+all.length+' itens desta lista já chegaram pela nota fiscal. Nada pendente de compra.</p>'+goneBox;
  const head=['Item','Solicitado','Contado','Reservado','Comprar','Em estoque agora','Compra'];
- return '<div class="actions buy-sum"><strong>'+done+' de '+rows.length+' item(ns) comprado(s)</strong>'+(G&&done<rows.length?'<button type="button" class="ghost" data-buy-all="1">Marcar todos como comprados</button>':'')+'</div>'+
- table(head,rows.map(r=>{const b=book[r.key];return '<tr'+(b?' class="bought"':'')+'><td>'+e(r.name)+'<br><small>'+e(r.code)+' · '+e(r.unit)+'</small></td><td>'+quant(r.demand)+'</td><td>'+quant(r.counted)+'</td><td>'+quant(r.reserved)+'</td><td><strong>'+quant(r.buy)+' '+e(r.unit)+'</strong></td><td>'+nowQty(r.key)+'</td><td>'+(b?'<span class="pill good">✔ Comprado</span><br><small>'+e(b.by)+' · '+e(fmtDate(b.at))+'</small>'+(G?' <button type="button" class="ghost small" data-buy="'+e(r.key)+'" data-on="0">Desfazer</button>':''):(G?'<button type="button" class="small" data-buy="'+e(r.key)+'" data-on="1">Comprei</button>':'<small>Aguardando</small>'))+'</td></tr>';}))+
- '<p class="sub">"Comprei" só marca a compra para controle. O estoque entra quando a nota chegar e for conferida no Almoxarifado.</p>';
+ const bought=rows.filter(r=>book[r.key]).length;
+ return '<div class="actions buy-sum"><strong>Faltam chegar '+rows.length+' de '+all.length+' item(ns)</strong>'+(bought?'<small>('+bought+' já comprado(s), aguardando a nota)</small>':'')+(G&&bought<rows.length?'<button type="button" class="ghost" data-buy-all="1">Marcar todos como comprados</button>':'')+'</div>'+
+ table(head,rows.map(r=>{const b=book[r.key],a=arrived.get(r.key);
+  const part=a?'<br><small>Chegou '+quant(a.qty)+' pela NF '+e(a.notes.join(', '))+' · faltam '+quant(round(r.buy-a.qty))+'</small>':'';
+  const cell=(b?'<span class="pill good">✔ Comprado</span><br><small>'+e(b.by)+' · '+e(fmtDate(b.at))+' · aguardando a nota</small>'+(G?' <button type="button" class="ghost small" data-buy="'+e(r.key)+'" data-on="0">Desfazer</button>':'')
+   :(G?'<button type="button" class="small" data-buy="'+e(r.key)+'" data-on="1">Comprei</button>':'<small>Aguardando</small>'))+part;
+  return '<tr'+(b?' class="bought"':'')+'><td>'+e(r.name)+'<br><small>'+e(r.code)+' · '+e(r.unit)+'</small></td><td>'+quant(r.demand)+'</td><td>'+quant(r.counted)+'</td><td>'+quant(r.reserved)+'</td><td><strong>'+quant(r.buy)+' '+e(r.unit)+'</strong></td><td>'+nowQty(r.key)+'</td><td>'+cell+'</td></tr>';}))+
+ '<p class="sub">O item sai desta lista sozinho quando a nota de compra é conferida no Almoxarifado. Use <strong>"Comprei"</strong> para marcar o que já foi comprado e ainda não chegou.</p>'+goneBox;
+}
+// Notas conferidas depois da liberação da lista: quanto chegou de cada produto (já no cadastro em unidades).
+function nfArrivals(since){
+ const out=new Map();if(!since)return out;
+ const baseOf=k=>{let x=k;for(let i=0;i<10&&state.products[x]?.mergedInto;i++)x=state.products[x].mergedInto;const p=state.products[x];if(p?.stockKey){x=p.stockKey;for(let i=0;i<10&&state.products[x]?.mergedInto;i++)x=state.products[x].mergedInto;}return x;};
+ for(const n of state.notes){
+  if(n.stage!=='confirmed'||!n.confirmedAt||n.confirmedAt<since)continue;
+  for(const l of n.lines){
+   if(!(l.received>0)||!l.stockKey)continue;
+   const base=baseOf(l.stockUnitKey||l.stockKey),units=l.receivedUnits??l.received;
+   const a=out.get(base)||{qty:0,notes:[]};a.qty=round(a.qty+units);if(!a.notes.includes(n.number))a.notes.push(n.number);out.set(base,a);
+  }
+ }
+ return out;
 }
 function stockAdjustment(){
  if(!can('almoxarifado')||!Object.keys(state.products).length)return '';
@@ -447,7 +470,7 @@ function romaneio(o,lines=o.picked?sumLines(o.picked.items):orderLines(o),title=
  '<div class="sign"><div>Separado por</div><div>Conferido por</div><div>Recebido por (nome, documento e data)</div></div></article>';
 }
 function buyListDoc(snap){
- const rows=snap.rows.filter(r=>r.buy>0);
+ const arr=nfArrivals(snap.releasedAt),rows=snap.rows.filter(r=>r.buy>0&&!((arr.get(r.key)?.qty||0)>=r.buy-1e-6));
  return '<article class="romaneio"><header><div><strong>NSA Operações</strong><span>Lista de compras · '+e(csDay.split('-').reverse().join('/'))+'</span></div><div class="r-id">v'+snap.rev+'</div></header>'+
  '<table><thead><tr><th>#</th><th>Código</th><th>Item</th><th>Un.</th><th class="num">Solicitado</th><th class="num">Contado</th><th class="num">Comprar</th><th>Comprado</th></tr></thead><tbody>'+rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+e(r.code)+'</td><td>'+e(r.name)+'</td><td>'+e(r.unit)+'</td><td class="num">'+quant(r.demand)+'</td><td class="num">'+quant(r.counted)+'</td><td class="num"><strong>'+quant(r.buy)+'</strong></td><td class="box"></td></tr>').join('')+'</tbody></table>'+
  '<p class="r-meta">Liberada em '+e(new Date(snap.releasedAt).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+' · '+snap.orderCount+' pedido(s) · Impresso em '+e(new Date().toLocaleString('pt-BR',{timeZone:CS_ZONE}))+'</p></article>';
@@ -787,7 +810,7 @@ if(typeof document!=='undefined'){
  if(b.id==='pickNoCodeBtn'){pickPending='nocode';render();document.querySelector('#pickNoCode .picker-q')?.focus();return;}
  if(b.dataset.pickDel){if(confirm('Apagar esta leitura?'))void perform('pickDel',{id:pickId,item:b.dataset.pickDel},'Leitura apagada. Bipe o produto certo.');return;}
  if(b.dataset.buy){void perform('csBuy',{day:csDay,keys:[b.dataset.buy],bought:b.dataset.on==='1'},b.dataset.on==='1'?'Marcado como comprado.':'Marcação desfeita.');return;}
- if(b.dataset.buyAll){const snap=state.csReleases?.[csDay],book=state.csBought?.[csDay]||{},keys=(snap?.rows||[]).filter(r=>r.buy>0&&!book[r.key]).map(r=>r.key);if(keys.length&&confirm('Marcar os '+keys.length+' itens restantes como comprados?'))void perform('csBuy',{day:csDay,keys,bought:true},'Itens marcados como comprados.');return;}
+ if(b.dataset.buyAll){const snap=state.csReleases?.[csDay],book=state.csBought?.[csDay]||{},arr=nfArrivals(snap?.releasedAt),keys=(snap?.rows||[]).filter(r=>r.buy>0&&!book[r.key]&&!((arr.get(r.key)?.qty||0)>=r.buy-1e-6)).map(r=>r.key);if(keys.length&&confirm('Marcar os '+keys.length+' itens restantes como comprados?'))void perform('csBuy',{day:csDay,keys,bought:true},'Itens marcados como comprados.');return;}
  if(b.dataset.noteDiscard){const n=state.notes.find(x=>x.id===b.dataset.noteDiscard);if(n&&confirm('Cancelar a pré-entrada da NF-e '+n.number+'? Ela sai da lista e o estoque não muda. Você pode importar o XML de novo depois.'))void perform('noteDiscard',{id:n.id},'Pré-entrada cancelada.');return;}
  if(b.dataset.nfSuggest){const tr=b.closest('[data-nf-line]'),box=tr?.querySelector('.picker[data-name="'+b.dataset.field+'"]')||tr?.querySelector(b.dataset.field==='unitKeys'?'[data-kind="units"]':'[data-kind="nf"]');if(box){pickerSet(box,b.dataset.nfSuggest);b.closest('.nf-suggest').innerHTML='✔ Vai entrar em <strong>'+e(state.products[b.dataset.nfSuggest]?.name||'')+'</strong>.';}return;}
  if(b.dataset.merge){const [from,into]=b.dataset.merge.split('|');mergeAsk(from,into);return;}

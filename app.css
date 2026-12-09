@@ -125,3 +125,4 @@ td .picker{min-width:240px}
 .pick-head:hover,.pick-head:focus,.pick-head:active{background:#f5f9ff;color:inherit}.pick-head:focus-visible{outline:3px solid var(--accent-2);outline-offset:-3px}
 .buy-notes>summary{cursor:pointer;padding:4px 0;list-style:revert}.buy-notes[open]>summary{margin-bottom:12px}
 tr.bought td{background:#eef8f1}.buy-sum{margin:6px 0 10px}
+.buy-gone{margin-top:10px}.buy-gone>summary{cursor:pointer;color:var(--accent-2)}
