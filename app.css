@@ -66,18 +66,25 @@ details>summary{cursor:pointer}
 }
 /* impressão */
 #print{display:none}
+/* Romaneio: aparece na tela (celular) e na impressão */
+.romaneio{break-after:page;font-size:11pt;color:#000}.romaneio:last-child{break-after:auto}
+.romaneio header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:10px}
+.romaneio header strong{display:block;font-size:15pt}.romaneio header span{font-size:11pt}.r-id{font-size:20pt;font-weight:700}
+.romaneio dl{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;margin:0 0 10px}.romaneio dl div{break-inside:avoid}.romaneio dt{font-size:8.5pt;text-transform:uppercase;color:#444}.romaneio dd{margin:0}
+.romaneio table{width:100%;border-collapse:collapse;font-size:10pt}.romaneio th,.romaneio td{border:1px solid #000;padding:5px 6px;background:none;color:#000}.romaneio tr{break-inside:avoid}
+.romaneio .num{text-align:right}.romaneio .box{width:16mm}
+.r-warn{border:1px solid #000;padding:6px;font-weight:700}.r-meta{font-size:9pt;margin-top:6px}
+.sign{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:14mm;margin-top:22mm}.sign div{border-top:1px solid #000;padding-top:3px;font-size:9pt}
+body.printing #print{display:block;position:fixed;inset:0;z-index:3000;overflow:auto;background:#fff;color:#000;padding:12px 12px 40px}
+#print .print-bar{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border-bottom:1px solid #ccc;padding:8px 0 10px;margin-bottom:12px;z-index:1}
+#print .print-bar small{flex-basis:100%;color:#444}
+#print .romaneio{max-width:210mm;margin:0 auto 24px;font-size:13px}
 @media print{
  @page{size:A4;margin:12mm}
  body.printing>*:not(#print){display:none!important}body.printing{background:#fff}
- body.printing #print{display:block}
- .romaneio{break-after:page;font-size:11pt;color:#000}.romaneio:last-child{break-after:auto}
- .romaneio header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:10px}
- .romaneio header strong{display:block;font-size:15pt}.romaneio header span{font-size:11pt}.r-id{font-size:20pt;font-weight:700}
- .romaneio dl{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;margin:0 0 10px}.romaneio dl div{break-inside:avoid}.romaneio dt{font-size:8.5pt;text-transform:uppercase;color:#444}.romaneio dd{margin:0}
- .romaneio table{width:100%;border-collapse:collapse;font-size:10pt}.romaneio th,.romaneio td{border:1px solid #000;padding:5px 6px;background:none;color:#000}.romaneio tr{break-inside:avoid}
- .romaneio .num{text-align:right}.romaneio .box{width:16mm}
- .r-warn{border:1px solid #000;padding:6px;font-weight:700}.r-meta{font-size:9pt;margin-top:6px}
- .sign{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:14mm;margin-top:22mm}.sign div{border-top:1px solid #000;padding-top:3px;font-size:9pt}
+ body.printing #print{position:static;overflow:visible;padding:0}
+ #print .print-bar{display:none!important}
+ #print .romaneio{max-width:none;margin:0;font-size:11pt}
 }
 nav [aria-current=true]:hover{background:var(--accent-2);color:#fff}
 td .pill{white-space:nowrap}td:first-child{white-space:nowrap}
@@ -127,3 +134,4 @@ td .picker{min-width:240px}
 tr.bought td{background:#eef8f1}.buy-sum{margin:6px 0 10px}
 .buy-gone{margin-top:10px}.buy-gone>summary{cursor:pointer;color:var(--accent-2)}
 .note-fix{margin-top:8px;padding:8px;border:1px dashed var(--accent-2);border-radius:8px;background:#f5f9ff}.fixed{color:var(--good)}
+@media screen and (max-width:640px){#print .romaneio table{font-size:11px}#print .romaneio th,#print .romaneio td{padding:4px 3px}}

@@ -485,9 +485,15 @@ function buyListDoc(snap){
  '<table><thead><tr><th>#</th><th>Código</th><th>Item</th><th>Un.</th><th class="num">Solicitado</th><th class="num">Contado</th><th class="num">Comprar</th><th>Comprado</th></tr></thead><tbody>'+rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+e(r.code)+'</td><td>'+e(r.name)+'</td><td>'+e(r.unit)+'</td><td class="num">'+quant(r.demand)+'</td><td class="num">'+quant(r.counted)+'</td><td class="num"><strong>'+quant(r.buy)+'</strong></td><td class="box"></td></tr>').join('')+'</tbody></table>'+
  '<p class="r-meta">Liberada em '+e(new Date(snap.releasedAt).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+' · '+snap.orderCount+' pedido(s) · Impresso em '+e(new Date().toLocaleString('pt-BR',{timeZone:CS_ZONE}))+'</p></article>';
 }
+// No computador a janela de impressão abre direto. No celular o romaneio também aparece na tela,
+// com "Imprimir / Salvar PDF" e "Fechar" (o celular avisa "terminou de imprimir" antes da hora e a folha saía em branco).
+const touchDevice=()=>{try{return matchMedia('(pointer:coarse)').matches;}catch{return false;}};
+function printClose(){document.body.classList.remove('printing');const a=$('print');a.innerHTML='';a.setAttribute('aria-hidden','true');}
 function printDoc(html){
- const area=$('print');area.innerHTML=html;document.body.classList.add('printing');
- const done=()=>{document.body.classList.remove('printing');area.innerHTML='';window.removeEventListener('afterprint',done);};
+ const area=$('print');
+ area.innerHTML='<div class="print-bar"><button type="button" id="printNow">Imprimir / Salvar PDF</button><button type="button" class="ghost" id="printClose">Fechar</button><small>No celular: toque em Imprimir e escolha a impressora, ou "Salvar como PDF" para enviar pelo WhatsApp.</small></div>'+html;
+ area.setAttribute('aria-hidden','false');document.body.classList.add('printing');
+ const done=()=>{window.removeEventListener('afterprint',done);if(!touchDevice())setTimeout(printClose,300);};
  window.addEventListener('afterprint',done);window.print();
 }
 // --- Busca de produtos (substitui as listas de escolha longas) ---
@@ -819,6 +825,8 @@ if(typeof document!=='undefined'){
  if(b.id==='pickCam'){void scanOpen(c=>void pickScanned(c));return;}
  if(b.id==='pickNoCodeBtn'){pickPending='nocode';render();document.querySelector('#pickNoCode .picker-q')?.focus();return;}
  if(b.dataset.pickDel){if(confirm('Apagar esta leitura?'))void perform('pickDel',{id:pickId,item:b.dataset.pickDel},'Leitura apagada. Bipe o produto certo.');return;}
+ if(b.id==='printNow'){window.print();return;}
+ if(b.id==='printClose'){printClose();return;}
  if(b.dataset.fixOpen!=null){noteFixOpen=b.dataset.fixOpen;render();return;}
  if(b.dataset.buy){void perform('csBuy',{day:csDay,keys:[b.dataset.buy],bought:b.dataset.on==='1'},b.dataset.on==='1'?'Marcado como comprado.':'Marcação desfeita.');return;}
  if(b.dataset.buyAll){const snap=state.csReleases?.[csDay],book=state.csBought?.[csDay]||{},arr=nfArrivals(snap?.releasedAt),keys=(snap?.rows||[]).filter(r=>r.buy>0&&!book[r.key]&&!((arr.get(r.key)?.qty||0)>=r.buy-1e-6)).map(r=>r.key);if(keys.length&&confirm('Marcar os '+keys.length+' itens restantes como comprados?'))void perform('csBuy',{day:csDay,keys,bought:true},'Itens marcados como comprados.');return;}
