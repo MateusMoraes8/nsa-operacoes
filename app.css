@@ -135,3 +135,4 @@ tr.bought td{background:#eef8f1}.buy-sum{margin:6px 0 10px}
 .buy-gone{margin-top:10px}.buy-gone>summary{cursor:pointer;color:var(--accent-2)}
 .note-fix{margin-top:8px;padding:8px;border:1px dashed var(--accent-2);border-radius:8px;background:#f5f9ff}.fixed{color:var(--good)}
 @media screen and (max-width:640px){#print .romaneio table{font-size:11px}#print .romaneio th,#print .romaneio td{padding:4px 3px}}
+.stock-in{margin-top:8px;padding:8px;border:1px dashed var(--accent-2);border-radius:8px;background:#f5f9ff}.stock-in input{width:110px}

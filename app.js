@@ -340,25 +340,34 @@ function csReleasedView(){
 
 // Gestão marca na lista o que já foi comprado. O estoque continua entrando só pela nota (Almoxarifado).
 function buyTable(all){
- const snap=state.csReleases?.[csDay],book=state.csBought?.[csDay]||{},G=identity?.role==='gestao';
+ const snap=state.csReleases?.[csDay],book=state.csBought?.[csDay]||{},G=identity?.role==='gestao',B=G||identity?.role==='compras';
  const arrived=nfArrivals(snap?.releasedAt),full=r=>{const a=arrived.get(r.key);return a&&a.qty>=r.buy-1e-6;};
  const rows=all.filter(r=>!full(r)),gone=all.filter(full);
  const nowQty=k=>quant(state.products[k]?.qty||0)+' '+e(state.products[k]?.unit||'');
- const goneBox=gone.length?'<details class="buy-gone"><summary>Ver itens que já chegaram pela nota ('+gone.length+')</summary>'+table(['Item','Comprar','Chegou'],gone.map(r=>{const a=arrived.get(r.key);return '<tr><td>'+e(r.name)+'</td><td>'+quant(r.buy)+' '+e(r.unit)+'</td><td>'+quant(a.qty)+' '+e(r.unit)+' · NF '+e(a.notes.join(', '))+'</td></tr>';}))+'</details>':'';
- if(!rows.length)return '<p class="notice release-receipt">✔ Todos os '+all.length+' itens desta lista já chegaram pela nota fiscal. Nada pendente de compra.</p>'+goneBox;
+ const goneBox=gone.length?'<details class="buy-gone"><summary>Ver itens que já chegaram ('+gone.length+')</summary>'+table(['Item','Comprar','Chegou'],gone.map(r=>{const a=arrived.get(r.key);return '<tr><td>'+e(r.name)+'</td><td>'+quant(r.buy)+' '+e(r.unit)+'</td><td>'+quant(a.qty)+' '+e(r.unit)+' · '+arrivalSrc(a)+'</td></tr>';}))+'</details>':'';
+ if(!rows.length)return '<p class="notice release-receipt">✔ Todos os '+all.length+' itens desta lista já chegaram (nota fiscal ou estoque). Nada pendente de compra.</p>'+goneBox;
  const head=['Item','Solicitado','Contado','Reservado','Comprar','Em estoque agora','Compra'];
  const bought=rows.filter(r=>book[r.key]).length;
- return '<div class="actions buy-sum"><strong>Faltam chegar '+rows.length+' de '+all.length+' item(ns)</strong>'+(bought?'<small>('+bought+' já comprado(s), aguardando a nota)</small>':'')+(G&&bought<rows.length?'<button type="button" class="ghost" data-buy-all="1">Marcar todos como comprados</button>':'')+'</div>'+
+ return '<div class="actions buy-sum"><strong>Faltam chegar '+rows.length+' de '+all.length+' item(ns)</strong>'+(bought?'<small>('+bought+' já comprado(s), aguardando a nota)</small>':'')+(B&&bought<rows.length?'<button type="button" class="ghost" data-buy-all="1">Marcar todos como comprados</button>':'')+'</div>'+
  table(head,rows.map(r=>{const b=book[r.key],a=arrived.get(r.key);
-  const part=a?'<br><small>Chegou '+quant(a.qty)+' pela NF '+e(a.notes.join(', '))+' · faltam '+quant(round(r.buy-a.qty))+'</small>':'';
-  const cell=(b?'<span class="pill good">✔ Comprado</span><br><small>'+e(b.by)+' · '+e(fmtDate(b.at))+' · aguardando a nota</small>'+(G?' <button type="button" class="ghost small" data-buy="'+e(r.key)+'" data-on="0">Desfazer</button>':'')
-   :(G?'<button type="button" class="small" data-buy="'+e(r.key)+'" data-on="1">Comprei</button>':'<small>Aguardando</small>'))+part;
+  const part=a?'<br><small>Chegou '+quant(a.qty)+' '+arrivalSrc(a)+' · faltam '+quant(round(r.buy-a.qty))+'</small>':'';
+  const cell=(b?'<span class="pill good">✔ Comprado</span><br><small>'+e(b.by)+' · '+e(fmtDate(b.at))+' · aguardando a nota</small>'+(B?' <button type="button" class="ghost small" data-buy="'+e(r.key)+'" data-on="0">Desfazer</button>':'')
+   :(B?'<button type="button" class="small" data-buy="'+e(r.key)+'" data-on="1">Comprei</button>':'<small>Aguardando</small>'))+part+(G?stockInCell(r,a):'');
   return '<tr'+(b?' class="bought"':'')+'><td>'+e(r.name)+'<br><small>'+e(r.code)+' · '+e(r.unit)+'</small></td><td>'+quant(r.demand)+'</td><td>'+quant(r.counted)+'</td><td>'+quant(r.reserved)+'</td><td><strong>'+quant(r.buy)+' '+e(r.unit)+'</strong></td><td>'+nowQty(r.key)+'</td><td>'+cell+'</td></tr>';}))+
  '<p class="sub">O item sai desta lista sozinho quando a nota de compra é conferida no Almoxarifado. Use <strong>"Comprei"</strong> para marcar o que já foi comprado e ainda não chegou.</p>'+goneBox;
+}
+
+function arrivalSrc(a){const parts=[];if(a.notes?.length)parts.push('pela NF '+e(a.notes.join(', ')));if(a.stockIn)parts.push('do estoque (entrada sem nota: '+a.stockIn.entries.map(x=>quant(x.qty)+' por '+e(x.by)).join(', ')+')');return parts.join(' + ');}
+let stockInOpen='';
+function stockInCell(r,a){
+ const left=Math.max(0,round(r.buy-(a?.qty||0)));
+ if(stockInOpen!==r.key)return '<br><button type="button" class="ghost small" data-stockin-open="'+e(r.key)+'">Já está no estoque (dar entrada)</button>';
+ return '<form class="stock-in" data-key="'+e(r.key)+'"><small>Dá entrada <strong>sem nota</strong> (mercadoria que já estava no galpão). O saldo do produto aumenta e o item sai da lista.</small><label>Quantidade que você tem ('+e(r.unit)+')<input name="qty" type="number" min="0" step="any" inputmode="decimal" required value="'+String(left).replace(',','.')+'"></label><div class="actions"><button>Dar entrada</button><button type="button" class="ghost" data-stockin-open="">Cancelar</button></div></form>';
 }
 // Notas conferidas depois da liberação da lista: quanto chegou de cada produto (já no cadastro em unidades).
 function nfArrivals(since){
  const out=new Map();if(!since)return out;
+ for(const [k,v] of Object.entries(state.csStockIns?.[csDay]||{}))out.set(k,{qty:v.qty,notes:[],stockIn:v});
  const baseOf=k=>{let x=k;for(let i=0;i<10&&state.products[x]?.mergedInto;i++)x=state.products[x].mergedInto;const p=state.products[x];if(p?.stockKey){x=p.stockKey;for(let i=0;i<10&&state.products[x]?.mergedInto;i++)x=state.products[x].mergedInto;}return x;};
  for(const n of state.notes){
   if(n.stage!=='confirmed'||!n.confirmedAt||n.confirmedAt<since)continue;
@@ -411,7 +420,7 @@ async function downloadBackup(){
 }
 async function audit(){
  try{const {res,out:data}=await api('/audit');if(!res.ok)throw Error(data.error);
- const labels={importCS:'Pedido C&S',importNF:'Pré-entrada',confirmNote:'Conferência de NF-e',release:'Lista liberada',reserve:'Reserva',ship:'Expedição',createOrder:'Ordem manual',cancelCS:'Pedido cancelado',cancelOrder:'Pedido cancelado',editOrder:'Pedido editado',archiveOrders:'Pedidos arquivados',createProduct:'Produto cadastrado',adjust:'Ajuste de saldo',member:'Acesso por setor',linkCreate:'Link de acesso criado',linkRevoke:'Link de acesso desativado',migration:'Migração do sistema anterior',dataFix:'Correção de embalagens na migração',shipPartial:'Entrega parcial',closeOrder:'Pedido baixado',quoteOpen:'Cotação iniciada',quoteUpdate:'Cotação alterada',quoteLine:'Item da cotação',quoteLineDel:'Item da cotação apagado',quoteClose:'Cotação encerrada',quoteSend:'Cotação enviada para licitação',catalogImport:'Carga do catálogo de produtos',unmap:'De-para C&S removido',pickStart:'Separação iniciada (checkout)',pickAdd:'Item bipado',pickDel:'Leitura apagada',pickFinish:'Separação finalizada',pickRelease:'Liberado com faltas',barcodeLink:'Código de barras vinculado',barcodeUnlink:'Código de barras removido',productFlag:'Produto sem código de barras',productMerge:'Cadastros unificados',csBuy:'Compra marcada na lista',noteFix:'Entrada de nota corrigida',pickCancel:'Separação cancelada',noteDiscard:'Pré-entrada cancelada',quoteDiscard:'Cotação cancelada'};
+ const labels={importCS:'Pedido C&S',importNF:'Pré-entrada',confirmNote:'Conferência de NF-e',release:'Lista liberada',reserve:'Reserva',ship:'Expedição',createOrder:'Ordem manual',cancelCS:'Pedido cancelado',cancelOrder:'Pedido cancelado',editOrder:'Pedido editado',archiveOrders:'Pedidos arquivados',createProduct:'Produto cadastrado',adjust:'Ajuste de saldo',member:'Acesso por setor',linkCreate:'Link de acesso criado',linkRevoke:'Link de acesso desativado',migration:'Migração do sistema anterior',dataFix:'Correção de embalagens na migração',shipPartial:'Entrega parcial',closeOrder:'Pedido baixado',quoteOpen:'Cotação iniciada',quoteUpdate:'Cotação alterada',quoteLine:'Item da cotação',quoteLineDel:'Item da cotação apagado',quoteClose:'Cotação encerrada',quoteSend:'Cotação enviada para licitação',catalogImport:'Carga do catálogo de produtos',unmap:'De-para C&S removido',pickStart:'Separação iniciada (checkout)',pickAdd:'Item bipado',pickDel:'Leitura apagada',pickFinish:'Separação finalizada',pickRelease:'Liberado com faltas',barcodeLink:'Código de barras vinculado',barcodeUnlink:'Código de barras removido',productFlag:'Produto sem código de barras',productMerge:'Cadastros unificados',csBuy:'Compra marcada na lista',noteFix:'Entrada de nota corrigida',csStockIn:'Entrada sem nota (lista de compras)',pickCancel:'Separação cancelada',noteDiscard:'Pré-entrada cancelada',quoteDiscard:'Cotação cancelada'};
  $('auditList').innerHTML='<h3>Últimas alterações</h3>'+table(['Data/Hora (Goiás)','Responsável','Movimentação','Referência'],data.events.map(a=>{
  const info=a.entry||{};const ref=a.action.startsWith('link')?(info.name||'')+(info.role?' · '+(names[info.role]||info.role):''):a.action==='closeOrder'?(info.ids||[]).join(', '):a.action==='shipPartial'?info.id+' · '+(info.lines||[]).length+' item(ns)'+(info.stage==='shipped'?' · concluído':' · restante em aberto'):a.action==='unmap'?info.mapKey+' · '+(info.name||''):a.action==='dataFix'?(info.fixes||[]).join(' | '):a.action==='migration'?info.orders+' pedidos, '+info.notes+' notas, '+info.products+' produtos':(info.id&&info.reason?info.id+' · '+info.reason:info.number?'NF-e '+info.number+' · '+info.id:info.id)||info.day||info.email||(info.count?info.count+' pedido(s)':'')||[info.key,info.delta,info.reason].filter(x=>x!==undefined).join(' · ');
  return '<tr><td>'+e(new Date(a.created_at).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+'</td><td>'+e(a.actor)+'</td><td>'+e(labels[a.action]||a.action)+'</td><td>'+e(ref)+'</td></tr>';}));
@@ -827,6 +836,7 @@ if(typeof document!=='undefined'){
  if(b.dataset.pickDel){if(confirm('Apagar esta leitura?'))void perform('pickDel',{id:pickId,item:b.dataset.pickDel},'Leitura apagada. Bipe o produto certo.');return;}
  if(b.id==='printNow'){window.print();return;}
  if(b.id==='printClose'){printClose();return;}
+ if(b.dataset.stockinOpen!=null){stockInOpen=b.dataset.stockinOpen;render();return;}
  if(b.dataset.fixOpen!=null){noteFixOpen=b.dataset.fixOpen;render();return;}
  if(b.dataset.buy){void perform('csBuy',{day:csDay,keys:[b.dataset.buy],bought:b.dataset.on==='1'},b.dataset.on==='1'?'Marcado como comprado.':'Marcação desfeita.');return;}
  if(b.dataset.buyAll){const snap=state.csReleases?.[csDay],book=state.csBought?.[csDay]||{},arr=nfArrivals(snap?.releasedAt),keys=(snap?.rows||[]).filter(r=>r.buy>0&&!book[r.key]&&!((arr.get(r.key)?.qty||0)>=r.buy-1e-6)).map(r=>r.key);if(keys.length&&confirm('Marcar os '+keys.length+' itens restantes como comprados?'))void perform('csBuy',{day:csDay,keys,bought:true},'Itens marcados como comprados.');return;}
@@ -935,6 +945,7 @@ if(typeof document!=='undefined'){
  if(f.id==='pickLink'&&pickPending?.code){const key=d.get('key'),fv=d.get('factor'),code=pickPending.code;const box=$('pickFactorBox');
   if(box&&!box.hidden&&!fv){tell('Informe quantas unidades vêm nesta embalagem (1 se é vendida fechada).',true);return;}
   if(await perform('barcodeLink',{code,key,...(box&&!box.hidden?{factor:Number(fv)}:{})},'Código vinculado.'))await pickScanned(code);return;}
+ if(f.classList.contains('stock-in')){const key=f.dataset.key,p=state.products[key],q=Number(String(d.get('qty')).replace(',','.'));if(p&&q>0&&confirm('Dar entrada SEM NOTA de '+quant(q)+' '+p.unit+' em:\n'+p.name+'?\n\nUse só para mercadoria que já está no galpão. Fica registrado com o seu nome.'))await perform('csStockIn',{day:csDay,key,qty:q},'Entrada registrada. O saldo de '+p.name+' aumentou.',()=>{stockInOpen='';});return;}
  if(f.classList.contains('note-fix')){const n=state.notes.find(x=>x.id===f.dataset.id),l=n?.lines[Number(f.dataset.line)],to=state.products[d.get('key')];if(n&&l&&to&&confirm('Corrigir a NF '+n.number+'?\n\n'+l.name+'\n→ passa a ser: '+to.name+'\n\nO saldo dessa linha muda de cadastro.'))await perform('noteFix',{id:n.id,line:Number(f.dataset.line),key:d.get('key')},'Entrada corrigida. O saldo foi para '+to.name+'.',()=>{noteFixOpen='';});return;}
  if(f.id==='mergeForm'){mergeAsk(d.get('from'),d.get('into'));return;}
  if(f.id==='flagForm'){await perform('productFlag',{key:d.get('key'),noBarcode:true},'Produto marcado como sem código de barras.');return;}
