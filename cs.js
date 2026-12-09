@@ -1,7 +1,7 @@
 const CS_ZONE='America/Sao_Paulo';
 const csToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:CS_ZONE,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const placeholder=item=>/^\s*@/.test(item.name||'')||/^\s*@/.test(item.code||'');
-const physical=p=>p&&(p.supplier!=='Cadastro C&S'||!placeholder(p));
+const physical=p=>p&&!p.mergedInto&&(p.supplier!=='Cadastro C&S'||!placeholder(p));
 const stockLinkable=k=>k.startsWith('cs:')||k.startsWith('nsa:')||k.startsWith('un:');
 const isTerminal=o=>o.stage==='shipped'||o.stage==='cancelled';
 const orderDay=o=>o.createdDay||o.cs?.day||o.finishedDay||'';

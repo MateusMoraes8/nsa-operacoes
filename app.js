@@ -129,11 +129,11 @@ function noteCard(n,check=false){
  if(pack)cols.push(editable||!pending?'Conversão para unidades':'Embalagem (sugestão)');
  const rows=n.lines.map(l=>{
   const preferred=state.nfStockMappings?.[l.key]||l.key;
-  return '<tr data-nf-line data-factor="'+packEvidence(l).factor+'" data-evidence="'+e(packEvidence(l).label)+'"><td>'+e(l.name)+'<br><small>'+e(l.code)+'</small></td><td>'+e(l.unit)+'</td><td>'+quant(l.qty)+'</td><td>'+money(l.cost)+'</td><td>'+money(l.total??l.qty*l.cost)+'</td>'+
+  return '<tr data-nf-line data-factor="'+packEvidence(l).factor+'" data-evidence="'+e(packEvidence(l).label)+'"><td>'+e(l.name)+'<br><small>'+e(l.code)+'</small>'+(editable?nfSuggest(l):'')+'</td><td>'+e(l.unit)+'</td><td>'+quant(l.qty)+'</td><td>'+money(l.cost)+'</td><td>'+money(l.total??l.qty*l.cost)+'</td>'+
   (editable?'<td><input required aria-label="Quantidade física: '+e(l.name)+'" type="number" step="any" min="0" max="'+l.qty+'" value="'+l.qty+'" name="counts"></td><td>'+nfStockSelect(l,preferred)+'</td>':!pending?'<td>'+quant(l.received)+'</td>':'')+
   (pack&&!editable&&pending?'<td>'+(isPack(l.unit)?e(packSuggestion(l)):'—')+'</td>':'')+(pack&&(editable||!pending)?'<td>'+(editable?(isPack(l.unit)?nfPackFields(l,state.products[preferred]):'<input type="hidden" name="factors" value=""><input type="hidden" name="unitKeys" value="">'+pill('Sem conversão')):l.unitsPerPack?quant(l.receivedUnits)+' UN · '+quant(l.unitsPerPack)+' por '+packKind(l.unit):l.closedPack?'Vendido fechado':'—')+'</td>':'')+'</tr>';
  });
- return '<article class="card"><div class="linehead"><div><h3>NF-e '+e(n.number)+'</h3><div class="sub">'+e(n.supplier)+'</div></div>'+pill(pending?'Aguardando conferência':diff?'Conferida com divergência':'Conferida',pending||diff?'warn':'good')+'</div><p class="mono sub">Chave: '+e(n.id)+'</p>'+nfAttribution(n)+(editable?'<form class="check" data-id="'+e(n.id)+'">':'')+table(cols,rows)+(editable?'<div class="actions"><button>Confirmar quantidade física</button></div><p class="sub">Somente a quantidade conferida entra no saldo. '+(pack?'Confirme quantas unidades vêm em cada embalagem (fardo, caixa, pacote, display, saco ou bandeja), ou 1 se ela é entregue sempre fechada. A embalagem e a unidade usam o mesmo saldo.':'Diferenças ficam registradas na nota.')+'</p></form>':'')+'</article>';
+ return '<article class="card"><div class="linehead"><div><h3>NF-e '+e(n.number)+'</h3><div class="sub">'+e(n.supplier)+'</div></div>'+pill(pending?'Aguardando conferência':diff?'Conferida com divergência':'Conferida',pending||diff?'warn':'good')+'</div><p class="mono sub">Chave: '+e(n.id)+'</p>'+nfAttribution(n)+(editable?'<form class="check" data-id="'+e(n.id)+'">':'')+table(cols,rows)+(editable?'<div class="actions"><button>Confirmar quantidade física</button><button type="button" class="ghost" data-note-discard="'+e(n.id)+'">Cancelar pré-entrada</button></div><p class="sub">Somente a quantidade conferida entra no saldo. '+(pack?'Confirme quantas unidades vêm em cada embalagem (fardo, caixa, pacote, display, saco ou bandeja), ou 1 se ela é entregue sempre fechada. A embalagem e a unidade usam o mesmo saldo.':'Diferenças ficam registradas na nota.')+'</p></form>':'')+'</article>';
 }
 function nfIntake(){
  return '<section class="panel"><h2>Pré-entrada de NF-e</h2><p class="sub">Quando a mercadoria chegar, importe o XML da nota e depois confira as quantidades físicas. A pré-entrada não libera estoque.</p><form id="import" class="actions"><label>XML da nota fiscal<input required type="file" id="xml" accept=".xml,text/xml,application/xml"></label><button>Registrar pré-entrada</button></form></section>';
@@ -368,7 +368,7 @@ async function downloadBackup(){
 }
 async function audit(){
  try{const {res,out:data}=await api('/audit');if(!res.ok)throw Error(data.error);
- const labels={importCS:'Pedido C&S',importNF:'Pré-entrada',confirmNote:'Conferência de NF-e',release:'Lista liberada',reserve:'Reserva',ship:'Expedição',createOrder:'Ordem manual',cancelCS:'Pedido cancelado',cancelOrder:'Pedido cancelado',editOrder:'Pedido editado',archiveOrders:'Pedidos arquivados',createProduct:'Produto cadastrado',adjust:'Ajuste de saldo',member:'Acesso por setor',linkCreate:'Link de acesso criado',linkRevoke:'Link de acesso desativado',migration:'Migração do sistema anterior',dataFix:'Correção de embalagens na migração',shipPartial:'Entrega parcial',closeOrder:'Pedido baixado',quoteOpen:'Cotação iniciada',quoteUpdate:'Cotação alterada',quoteLine:'Item da cotação',quoteLineDel:'Item da cotação apagado',quoteClose:'Cotação encerrada',quoteSend:'Cotação enviada para licitação',catalogImport:'Carga do catálogo de produtos',unmap:'De-para C&S removido',pickStart:'Separação iniciada (checkout)',pickAdd:'Item bipado',pickDel:'Leitura apagada',pickFinish:'Separação finalizada',pickRelease:'Liberado com faltas',barcodeLink:'Código de barras vinculado',barcodeUnlink:'Código de barras removido',productFlag:'Produto sem código de barras'};
+ const labels={importCS:'Pedido C&S',importNF:'Pré-entrada',confirmNote:'Conferência de NF-e',release:'Lista liberada',reserve:'Reserva',ship:'Expedição',createOrder:'Ordem manual',cancelCS:'Pedido cancelado',cancelOrder:'Pedido cancelado',editOrder:'Pedido editado',archiveOrders:'Pedidos arquivados',createProduct:'Produto cadastrado',adjust:'Ajuste de saldo',member:'Acesso por setor',linkCreate:'Link de acesso criado',linkRevoke:'Link de acesso desativado',migration:'Migração do sistema anterior',dataFix:'Correção de embalagens na migração',shipPartial:'Entrega parcial',closeOrder:'Pedido baixado',quoteOpen:'Cotação iniciada',quoteUpdate:'Cotação alterada',quoteLine:'Item da cotação',quoteLineDel:'Item da cotação apagado',quoteClose:'Cotação encerrada',quoteSend:'Cotação enviada para licitação',catalogImport:'Carga do catálogo de produtos',unmap:'De-para C&S removido',pickStart:'Separação iniciada (checkout)',pickAdd:'Item bipado',pickDel:'Leitura apagada',pickFinish:'Separação finalizada',pickRelease:'Liberado com faltas',barcodeLink:'Código de barras vinculado',barcodeUnlink:'Código de barras removido',productFlag:'Produto sem código de barras',productMerge:'Cadastros unificados',pickCancel:'Separação cancelada',noteDiscard:'Pré-entrada cancelada',quoteDiscard:'Cotação cancelada'};
  $('auditList').innerHTML='<h3>Últimas alterações</h3>'+table(['Data/Hora (Goiás)','Responsável','Movimentação','Referência'],data.events.map(a=>{
  const info=a.entry||{};const ref=a.action.startsWith('link')?(info.name||'')+(info.role?' · '+(names[info.role]||info.role):''):a.action==='closeOrder'?(info.ids||[]).join(', '):a.action==='shipPartial'?info.id+' · '+(info.lines||[]).length+' item(ns)'+(info.stage==='shipped'?' · concluído':' · restante em aberto'):a.action==='unmap'?info.mapKey+' · '+(info.name||''):a.action==='dataFix'?(info.fixes||[]).join(' | '):a.action==='migration'?info.orders+' pedidos, '+info.notes+' notas, '+info.products+' produtos':(info.id&&info.reason?info.id+' · '+info.reason:info.number?'NF-e '+info.number+' · '+info.id:info.id)||info.day||info.email||(info.count?info.count+' pedido(s)':'')||[info.key,info.delta,info.reason].filter(x=>x!==undefined).join(' · ');
  return '<tr><td>'+e(new Date(a.created_at).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+'</td><td>'+e(a.actor)+'</td><td>'+e(labels[a.action]||a.action)+'</td><td>'+e(ref)+'</td></tr>';}));
@@ -463,6 +463,7 @@ function pickerItems(kind,lineKey,lineUnit){
  if(kind==='nf'){fixed.push({k:lineKey,label:'Código da NF-e (cadastro automático)'});list=P.filter(([k,p])=>k!==lineKey&&stockLinkable(k)&&physical(p)&&sameStockUnit(p.unit,lineUnit));}
  else if(kind==='units'){fixed.push({k:'',label:'Criar unidade ou manter vínculo existente'});list=P.filter(([,p])=>physical(p)&&isEach(p.unit)&&!p.stockKey);}
  else if(kind==='adjust')list=P.filter(([,p])=>physical(p)&&!p.stockKey);
+ else if(kind==='base')list=P.filter(([,p])=>physical(p)&&!p.stockKey);
  else if(kind==='nobarcode')list=P.filter(([,p])=>physical(p)&&p.noBarcode);
  else if(kind==='flag')list=P.filter(([,p])=>physical(p)&&!p.noBarcode);
  else if(kind==='quote'){const out={fixed,items:quoteItemList().map(([n,u])=>({k:quoteKey(n,u),label:n+' · '+u,s:norm(n+' '+u)})).sort((a,b)=>a.label.localeCompare(b.label,'pt-BR'))};pickerCache.set(ck,out);return out;}
@@ -561,7 +562,7 @@ function quoteSection(){
  if(!q)return '<section class="panel" id="quotePanel"><h2>Cotação de compras</h2><p class="sub">Nenhuma cotação aberta. Inicie uma nova quando quiser (a cada dia, a cada 3 dias…). As categorias e os fornecedores da última cotação são reaproveitados.</p><form id="quoteOpen" class="grid"><label>Nome da cotação<input name="title" maxlength="80" placeholder="Ex.: Cotação 2026-50"></label><label class="tick"><input type="checkbox" name="carry" checked> Trazer os itens que ficaram sem preço na última cotação</label><div class="actions"><button>Iniciar nova cotação</button></div></form>'+quoteHistoryBox()+'</section>';
  if(!q.categories.some(c=>c.name===quoteCat))quoteCat=q.categories[0].name;
  const cat=q.categories.find(c=>c.name===quoteCat);
- return '<section class="panel" id="quotePanel"><div class="linehead"><div><h2>Cotação '+e(q.id)+'</h2><p class="sub">Aberta em '+e(fmtDate(q.openedAt))+' por '+e(q.openedBy)+(q.sent?.length?' · enviada para licitação '+q.sent.length+'x (última em '+e(fmtDate(q.sent.at(-1).at))+')':'')+'</p></div><div class="actions"><button type="button" id="quoteSend">Enviar para licitação</button><button type="button" class="ghost" id="quoteCsv">Baixar planilha</button><button type="button" class="ghost" id="quoteClose">Encerrar cotação</button></div></div>'+
+ return '<section class="panel" id="quotePanel"><div class="linehead"><div><h2>Cotação '+e(q.id)+'</h2><p class="sub">Aberta em '+e(fmtDate(q.openedAt))+' por '+e(q.openedBy)+(q.sent?.length?' · enviada para licitação '+q.sent.length+'x (última em '+e(fmtDate(q.sent.at(-1).at))+')':'')+'</p></div><div class="actions"><button type="button" id="quoteSend">Enviar para licitação</button><button type="button" class="ghost" id="quoteCsv">Baixar planilha</button><button type="button" class="ghost" id="quoteClose">Encerrar cotação</button><button type="button" class="ghost" id="quoteDiscard">Cancelar cotação</button></div></div>'+
  '<label class="qtitle">Nome<input id="quoteTitle" maxlength="80" value="'+e(q.title)+'"></label>'+quoteSummary(q)+(quoteMail?quoteMailBox():'')+
  '<p class="sub">Margem = (preço de venda − preço de compra) ÷ preço de venda. Meta: 20% ou mais. Preço vazio ou 0 não entra na disputa. O menor preço fica em verde.</p>'+
  '<div class="qtabs" role="tablist">'+q.categories.map(c=>{const n=q.lines.filter(l=>l.cat===c.name).length;return '<button type="button" role="tab" data-qcat="'+e(c.name)+'" aria-selected="'+(c.name===quoteCat)+'">'+e(c.name)+' <small>('+n+')</small></button>';}).join('')+'</div>'+
@@ -626,7 +627,7 @@ function render(){
  $('metrics').innerHTML=[[state.notes.filter(x=>x.stage==='pending').length,'Notas a conferir','Almoxarifado'],[active.filter(o=>status(state,o)==='Apta para separar').length,'Ordens aptas','Expedição'],[active.length,'Pedidos ativos','Expedição']].map(([n,t,v])=>'<button type="button" class="metric" data-open-cs="'+v+'"><b>'+n+'</b><span>'+t+'</span></button>').join('');
  const all=can()?tabs.concat('Equipe'):tabsFor(identity.role);if(!all.includes(view))view='Início';
  $('nav').innerHTML=all.map(t=>'<button type="button" data-view="'+t+'" aria-current="'+(view===t)+'">'+t+'</button>').join('');
- $('view').innerHTML=view==='Início'?home():view==='Estoque'?stock()+stockAdjustment()+barcodePanel():view==='Compras'?purchases():view==='Pedidos C&S'?csOrdersView():view==='Almoxarifado'?(can('almoxarifado')?nfIntake():'')+csCountView()+'<section class="panel"><h2>Conferência de recebimento</h2><p class="sub">Compare a nota com a contagem física, inclusive se chegou menos que o faturado.</p></section>'+(state.notes.map(n=>noteCard(n,can('almoxarifado'))).join('')||'<p class="sub">Nenhuma nota para conferir. Importe o XML da nota acima quando a mercadoria chegar.</p>'):view==='Estoque'?stock()+stockAdjustment():view==='Equipe'&&can()?team():dispatch();
+ $('view').innerHTML=view==='Início'?home():view==='Estoque'?mergePanel()+stock()+stockAdjustment()+barcodePanel():view==='Compras'?purchases():view==='Pedidos C&S'?csOrdersView():view==='Almoxarifado'?(can('almoxarifado')?nfIntake():'')+csCountView()+'<section class="panel"><h2>Conferência de recebimento</h2><p class="sub">Compare a nota com a contagem física, inclusive se chegou menos que o faturado.</p></section>'+(state.notes.map(n=>noteCard(n,can('almoxarifado'))).join('')||'<p class="sub">Nenhuma nota para conferir. Importe o XML da nota acima quando a mercadoria chegar.</p>'):view==='Estoque'?stock()+stockAdjustment():view==='Equipe'&&can()?team():dispatch();
  if(!['Início','Expedição','Equipe'].includes(view)&&identity?.role==='gestao'){
   $('view').insertAdjacentHTML('afterbegin','<p class="actions"><a href="#orderManagement">Editar ou cancelar pedidos</a></p>');
   $('view').insertAdjacentHTML('beforeend',manageOrders());
@@ -638,6 +639,50 @@ function beginCSImport(raw,filename){
  if(raw.length>220000||raw.split(/\r\n|\r|\n/).length>500)throw Error('TXT acima do limite de importação (até 500 linhas).');csPreview=csParse(raw);csRaw=raw;csRef=filename.replace(/\.txt$/i,'');render();tell('Confira os dados antes de criar a ordem.');void cadStart(csPreview);
 }
 
+
+// ===== Mesmo produto com dois cadastros (nota do fornecedor × pedido C&S) =====
+const STOPW=new Set(['DE','DA','DO','DOS','DAS','COM','PARA','TIPO','UN','UND','CX','FD','PCT','PT']);
+function sizeOf(n){const m=[...String(n).toUpperCase().replace(/(\d),(\d)/g,'$1.$2').matchAll(/(\d+(?:\.\d+)?)\s*(ML|LTS|LT|L|KG|GR|G)(?![A-Z])/g)].pop();if(!m)return '';let v=Number(m[1]),u=m[2];if(u==='LT'||u==='LTS')u='L';if(u==='GR')u='G';if(u==='L'){v*=1000;u='ML';}if(u==='KG'){v*=1000;u='G';}return round(v)+u;}
+function nameTokens(n){return norm(n).toUpperCase().replace(/\d+(?:[.,]\d+)?\s*(ML|LTS|LT|L|KG|GR|G)\b/g,' ').split(/[^A-Z]+/).filter(t=>t.length>=3&&!STOPW.has(t));}
+function nameScore(a,b){
+ const ta=nameTokens(a),tb=nameTokens(b);if(!ta.length||!tb.length)return 0;
+ const used=new Set();let m=0;
+ for(const t of ta){const i=tb.findIndex((u,j)=>!used.has(j)&&(u===t||(Math.min(u.length,t.length)>=4&&(u.startsWith(t)||t.startsWith(u)))));if(i>=0){used.add(i);m++;}}
+ return m/Math.max(ta.length,tb.length);
+}
+// Parecem o mesmo produto: nome parecido e a MESMA medida (500ML, 2L, 5KG…). Só sugere; quem confirma é a pessoa.
+function sameProduct(a,b){const sa=sizeOf(a),sb=sizeOf(b);if(sa&&sb&&sa!==sb)return 0;const sc=nameScore(a,b);return sa&&sb?(sc>=0.6?sc:0):(sc>=0.8?sc:0);}
+function openOrderBases(){const m=new Map();for(const o of state.orders){if(isTerminal(o))continue;for(const l of o.lines){const p=state.products[l.key];if(!physical(p))continue;const b=p.stockKey||l.key;if(!m.has(b))m.set(b,o.id);}}return m;}
+function nfSuggest(l){
+ if(state.nfStockMappings?.[l.key])return '';
+ const cur=state.products[l.key];if(cur?.stockKey)return '';
+ let best=null;for(const [k,os] of openOrderBases()){const p=state.products[k];if(!p||p.stockKey||k===l.key)continue;const sc=sameProduct(l.name,p.name);if(sc&&(!best||sc>best.sc))best={k,os,sc,p};}
+ if(!best)return '';
+ const same=sameStockUnit(best.p.unit,l.unit),pack=!same&&isPack(l.unit)&&isEach(best.p.unit);if(!same&&!pack)return '';
+ return '<div class="nf-suggest"><small>💡 Parece ser <strong>'+e(best.p.name)+'</strong> ('+e(best.p.unit)+', usado no pedido '+e(best.os)+'). Se for o mesmo produto (mesma marca e medida), toque para dar entrada nele:</small> <button type="button" class="ghost small" data-nf-suggest="'+e(best.k)+'" data-field="'+(pack?'unitKeys':'stockKeys')+'">Usar este cadastro</button></div>';
+}
+function mergeSuggestions(){
+ const out=[];
+ for(const [k,os] of openOrderBases()){
+  const p=state.products[k];if(!p||p.stockKey||p.qty>0)continue;
+  let best=null;
+  for(const [k2,q] of Object.entries(state.products)){if(k2===k||!physical(q)||q.stockKey||!(q.qty>0)||!sameStockUnit(q.unit,p.unit))continue;const sc=sameProduct(q.name,p.name);if(sc&&(!best||sc>best.sc))best={k:k2,q,sc};}
+  if(best)out.push({into:k,p,os,from:best.k,q:best.q});
+ }
+ return out;
+}
+function mergePanel(){
+ if(identity?.role!=='gestao')return '';
+ const sug=mergeSuggestions();
+ return '<section class="panel" id="mergePanel"><h2>Mesmo produto com dois cadastros</h2><p class="sub">Quando a nota do fornecedor entra com outro nome, o estoque fica num cadastro e o pedido no outro. Unifique só se for <strong>o mesmo produto, da mesma marca e medida</strong>. Nada é apagado: o cadastro da nota fica guardado como "unificado", e as próximas notas desse fornecedor já entram direto no cadastro escolhido.</p>'+
+ (sug.length?'<h3>Sugestões (pedidos em aberto sem saldo)</h3>'+table(['O pedido usa','A nota deu entrada em',''],sug.map(x=>'<tr><td>'+e(x.p.name)+'<br><small>'+e(x.p.unit)+' · saldo '+quant(x.p.qty)+' · '+e(x.os)+'</small></td><td>'+e(x.q.name)+'<br><small>'+e(x.q.unit)+' · saldo '+quant(x.q.qty)+'</small></td><td><button type="button" data-merge="'+e(x.from+'|'+x.into)+'">Unificar</button></td></tr>')):'<p class="sub">Nenhuma sugestão agora.</p>')+
+ '<details><summary>Unificar outros cadastros manualmente</summary><form id="mergeForm" class="actions"><label>Cadastro que entrou pela nota (vai ser unificado)'+picker({name:'from',kind:'base',required:true,aria:'Cadastro da nota'})+'</label><label>Cadastro que fica (o dos pedidos)'+picker({name:'into',kind:'base',required:true,aria:'Cadastro que fica'})+'</label><button>Unificar</button></form></details></section>';
+}
+function mergeAsk(from,into){
+ const a=state.products[from],b=state.products[into];if(!a||!b)return;
+ if(!confirm('Unificar?\n\n'+a.name+' ('+a.unit+', saldo '+quant(a.qty)+')\n→ passa para →\n'+b.name+' ('+b.unit+', saldo '+quant(b.qty)+')\n\nConfirme que é o MESMO produto, da mesma marca e medida. O saldo vai para o segundo cadastro.'))return;
+ void perform('productMerge',{from,into},'Cadastros unificados. O saldo e os próximos recebimentos vão para '+b.name+'.');
+}
 // ===== Separação por checkout =====
 let pickId=null,pickLine=null,pickPending=null;
 const canPick=()=>identity?.role==='gestao'||identity?.role==='operacoes';
@@ -673,7 +718,7 @@ function pickView(o){
  '<p class="sub">'+(sel?'Separando: <strong>'+e(sp.name)+'</strong>. Bipe o produto que vai entregar (pode ser outra marca).':'Toque no item do pedido que vai separar.')+'</p>'+
  (sel?'<div class="pick-actions"><button type="button" id="pickCam" class="big">📷 Bipar produto</button><form id="pickType" class="pick-type"><input name="code" inputmode="numeric" autocomplete="off" placeholder="ou digite os números do código" aria-label="Digitar código de barras"><button class="ghost">OK</button></form>'+(hasNoCode?'<button type="button" class="ghost" id="pickNoCodeBtn">Item sem código (hortifrúti, carnes)</button>':'')+'</div>':'')+pend+
  '<div class="pick-lines">'+lines+'</div>'+
- '<div class="actions pick-foot"><button type="button" id="pickFinish"'+(complete?'':' class="ghost"')+'>Finalizar separação</button>'+(identity?.role==='gestao'&&!complete?'<button type="button" class="danger" id="pickRelease">Liberar com faltas (Gestão)</button>':'')+'</div>'+
+ '<div class="actions pick-foot"><button type="button" class="ghost" id="pickAbort">Cancelar separação</button><button type="button" id="pickFinish"'+(complete?'':' class="ghost"')+'>Finalizar separação</button>'+(identity?.role==='gestao'&&!complete?'<button type="button" class="danger" id="pickRelease">Liberar com faltas (Gestão)</button>':'')+'</div>'+
  '<p class="sub">Completo: o pedido vai para <strong>Pronto para entrega</strong> e o estoque baixa do que foi bipado. Com falta: só a Gestão libera.</p></section>';
 }
 async function pickScanned(raw){
@@ -731,6 +776,10 @@ if(typeof document!=='undefined'){
  if(b.id==='pickCam'){void scanOpen(c=>void pickScanned(c));return;}
  if(b.id==='pickNoCodeBtn'){pickPending='nocode';render();document.querySelector('#pickNoCode .picker-q')?.focus();return;}
  if(b.dataset.pickDel){if(confirm('Apagar esta leitura?'))void perform('pickDel',{id:pickId,item:b.dataset.pickDel},'Leitura apagada. Bipe o produto certo.');return;}
+ if(b.dataset.noteDiscard){const n=state.notes.find(x=>x.id===b.dataset.noteDiscard);if(n&&confirm('Cancelar a pré-entrada da NF-e '+n.number+'? Ela sai da lista e o estoque não muda. Você pode importar o XML de novo depois.'))void perform('noteDiscard',{id:n.id},'Pré-entrada cancelada.');return;}
+ if(b.dataset.nfSuggest){const tr=b.closest('[data-nf-line]'),box=tr?.querySelector('.picker[data-name="'+b.dataset.field+'"]')||tr?.querySelector(b.dataset.field==='unitKeys'?'[data-kind="units"]':'[data-kind="nf"]');if(box){pickerSet(box,b.dataset.nfSuggest);b.closest('.nf-suggest').innerHTML='✔ Vai entrar em <strong>'+e(state.products[b.dataset.nfSuggest]?.name||'')+'</strong>.';}return;}
+ if(b.dataset.merge){const [from,into]=b.dataset.merge.split('|');mergeAsk(from,into);return;}
+ if(b.id==='pickAbort'){const o=state.orders.find(x=>x.id===pickId);if(o&&confirm('Cancelar a separação de '+o.id+'? As leituras feitas são descartadas, o estoque não muda e o pedido volta para aguardar separação.'))void perform('pickCancel',{id:o.id},'Separação cancelada. O pedido voltou para aguardar separação.',()=>{pickId=null;pickLine=null;pickPending=null;});return;}
  if(b.id==='pickFinish'){const o=state.orders.find(x=>x.id===pickId);if(!o)return;const complete=pickComplete(state,o);
   if(confirm(complete?'Finalizar a separação de '+o.id+'? O pedido vai para Pronto para entrega e o estoque baixa do que foi bipado.':'Ainda faltam itens. Enviar para a Gestão decidir (liberar com faltas)?'))void perform('pickFinish',{id:o.id},complete?'Separação finalizada. Pedido pronto para entrega.':'Enviado para a Gestão. O pedido só sai quando a Gestão liberar com faltas.',()=>{if(complete){pickId=null;pickLine=null;}});return;}
  if(b.id==='pickRelease'){const o=state.orders.find(x=>x.id===pickId);if(o&&confirm('Liberar '+o.id+' COM FALTAS? Sai só o que foi bipado e o estoque baixa disso. Use quando o cliente aceitar receber menos.'))void perform('pickRelease',{id:o.id},'Pedido liberado com faltas. Pronto para entrega.',()=>{pickId=null;pickLine=null;});return;}
@@ -749,6 +798,7 @@ if(typeof document!=='undefined'){
  if(b.dataset.qsend)void quoteSend(b.dataset.qsend);
  if(b.id==='quoteCsv'&&openQuote())quoteCsv(openQuote());
  if(b.dataset.qcsv&&quoteView)quoteCsv(quoteView);
+ if(b.id==='quoteDiscard'&&openQuote()&&confirm('Cancelar a cotação '+openQuote().id+'? Os itens e preços digitados nela são descartados e ela NÃO vai para o histórico. Use para recomeçar do zero.'))void quoteSave('quoteDiscard',{id:openQuote().id},'Cotação cancelada. Você pode abrir uma nova quando quiser.');
  if(b.id==='quoteClose'&&openQuote()&&confirm('Encerrar a cotação '+openQuote().id+'? Ela fica guardada em "Cotações anteriores" e não poderá mais ser editada.'))void quoteSave('quoteClose',{id:openQuote().id},'Cotação encerrada. Ela está em "Cotações anteriores".').then(()=>{quoteHist=null;});
  if(b.dataset.qdel&&openQuote()&&confirm('Apagar este item da cotação?'))void quoteSave('quoteLineDel',{id:openQuote().id,lid:Number(b.dataset.qdel)},'Item apagado.');
  if(b.dataset.qview)void (async()=>{try{const {res,out}=await api('/quote-get?id='+encodeURIComponent(b.dataset.qview));if(!res.ok)throw Error(out.error);quoteView=out.quote;render();}catch(err){tell(err.message,true);}})();
@@ -831,6 +881,7 @@ if(typeof document!=='undefined'){
  if(f.id==='pickLink'&&pickPending?.code){const key=d.get('key'),fv=d.get('factor'),code=pickPending.code;const box=$('pickFactorBox');
   if(box&&!box.hidden&&!fv){tell('Informe quantas unidades vêm nesta embalagem (1 se é vendida fechada).',true);return;}
   if(await perform('barcodeLink',{code,key,...(box&&!box.hidden?{factor:Number(fv)}:{})},'Código vinculado.'))await pickScanned(code);return;}
+ if(f.id==='mergeForm'){mergeAsk(d.get('from'),d.get('into'));return;}
  if(f.id==='flagForm'){await perform('productFlag',{key:d.get('key'),noBarcode:true},'Produto marcado como sem código de barras.');return;}
  if(f.id==='csImport'){try{const file=$('csFile').files[0];if(!file||file.size>2e6)throw Error('Selecione um TXT de até 2 MB.');beginCSImport(csDecode(await file.arrayBuffer()),file.name);}catch(err){csPreview=null;render();tell(err.message,true);}}
  if(f.id==='csSave'&&csPreview){const client=d.get('client').trim(),registeredAddress=d.get('registeredAddress').trim(),auto=cadLookup?.record===csPreview?cadLookup.data:null;

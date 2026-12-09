@@ -85,7 +85,8 @@ function confirmNote(s,id,counts,stockKeys,factors=[],unitKeys=[],existingPacks=
  const n=s.notes.find(x=>x.id===id);if(!n||n.stage==='confirmed')throw Error('Nota já conferida.');
  if(counts.length!==n.lines.length||counts.some((v,i)=>!Number.isFinite(v)||v<0||v>n.lines[i].qty))throw Error('Informe quantidades entre zero e o total da nota em todas as linhas.');
  n.lines.forEach((l,i)=>{
-  const target=stockKeys?.[i]||l.key,p=s.products[target];
+  let target=stockKeys?.[i]||l.key;while(s.products[target]?.mergedInto)target=s.products[target].mergedInto;
+  const p=s.products[target];
   if(!physical(p)||!sameStockUnit(p.unit,l.unit))throw Error('Vínculo inválido: confira a unidade do item.');
   let base=target;
   const closed=isPack(l.unit)&&counts[i]>0&&(factors[i]===1||(!factors[i]&&p.closedPack&&!p.stockKey));
@@ -244,4 +245,34 @@ function pickFinish(s,id,by){
 function pickRelease(s,id,by){
  const o=s.orders.find(x=>x.id===id);if(!o||o.stage!=='picking')throw Error('Este pedido não está em separação.');
  return {done:true,...pickShip(s,o,by,!pickComplete(s,o))};
+}
+
+// ===== Unificar cadastros (mesmo produto, mesma marca e medida) =====
+// O cadastro "from" (ex.: criado pela nota do fornecedor) passa a valer como "into" (ex.: o da C&S, usado nos pedidos).
+// Nada é apagado: "from" fica guardado como unificado (mergedInto) e some das listas; o saldo, os códigos de barras,
+// as embalagens, os pedidos em aberto e a memória das notas passam para "into". Próximas notas entram direto em "into".
+function mergeProducts(s,from,into,by){
+ const pf=s.products[from],pi=s.products[into];
+ if(!from||!into||from===into)throw Error('Escolha dois cadastros diferentes.');
+ if(!physical(pf)||!physical(pi))throw Error('Cadastro não encontrado.');
+ if(pf.stockKey||pi.stockKey)throw Error('Escolha o cadastro em unidades (não a caixa ou o fardo): a embalagem acompanha automaticamente.');
+ if(!sameStockUnit(pf.unit,pi.unit))throw Error('Unidades diferentes ('+pf.unit+' e '+pi.unit+'): não dá para unificar.');
+ const moved=round(pf.qty||0);
+ pi.qty=round((pi.qty||0)+moved);pf.qty=0;
+ if(pf.cost!=null)pi.cost=pf.cost;
+ if(pf.sharedPackStock)pi.sharedPackStock=true;
+ const packs=[];for(const [k,p] of Object.entries(s.products))if(p.stockKey===from){p.stockKey=into;packs.push(k);}
+ for(const b of Object.values(s.barcodes||{}))if(b.key===from)b.key=into;
+ for(const [k,v] of Object.entries(s.nfStockMappings||{}))if(v===from)s.nfStockMappings[k]=into;
+ for(const m of Object.values(s.csMappings||{}))if(m.key===from)m.key=into;
+ const swap=ls=>ls&&sumLines(ls.map(l=>l.key===from?{...l,key:into}:l));
+ for(const o of s.orders){
+  if(isTerminal(o))continue;
+  if(o.lines.some(l=>l.key===from))o.lines=o.lines.map(l=>l.key===from?{...l,key:into}:l);
+  if(o.holds)o.holds=swap(o.holds);
+  if(o.pick){for(const it of o.pick.items)if(it.key===from)it.key=into;pickRefresh(s,o);}
+ }
+ for(const q of s.quotes||[])for(const l of q.lines||[])if(l.key===from)l.key=into;
+ pf.mergedInto=into;pf.mergedBy=by;pf.mergedAt=new Date().toISOString();
+ return {moved,packs};
 }
