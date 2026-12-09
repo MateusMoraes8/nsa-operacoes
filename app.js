@@ -352,7 +352,7 @@ function buyTable(all){
  table(head,rows.map(r=>{const b=book[r.key],a=arrived.get(r.key);
   const part=a?'<br><small>Chegou '+quant(a.qty)+' '+arrivalSrc(a)+' · faltam '+quant(round(r.buy-a.qty))+'</small>':'';
   const cell=(b?'<span class="pill good">✔ Comprado</span><br><small>'+e(b.by)+' · '+e(fmtDate(b.at))+' · aguardando a nota</small>'+(B?' <button type="button" class="ghost small" data-buy="'+e(r.key)+'" data-on="0">Desfazer</button>':'')
-   :(B?'<button type="button" class="small" data-buy="'+e(r.key)+'" data-on="1">Comprei</button>':'<small>Aguardando</small>'))+part+(G?stockInCell(r,a):'');
+   :(B?'<button type="button" class="small" data-buy="'+e(r.key)+'" data-on="1">Comprei</button>':'<small>Aguardando</small>'))+part+(G&&/^Mateus Moraes\b/.test(identity?.name||'')?stockInCell(r,a):'');
   return '<tr'+(b?' class="bought"':'')+'><td>'+e(r.name)+'<br><small>'+e(r.code)+' · '+e(r.unit)+'</small></td><td>'+quant(r.demand)+'</td><td>'+quant(r.counted)+'</td><td>'+quant(r.reserved)+'</td><td><strong>'+quant(r.buy)+' '+e(r.unit)+'</strong></td><td>'+nowQty(r.key)+'</td><td>'+cell+'</td></tr>';}))+
  '<p class="sub">O item sai desta lista sozinho quando a nota de compra é conferida no Almoxarifado. Use <strong>"Comprei"</strong> para marcar o que já foi comprado e ainda não chegou.</p>'+goneBox;
 }
