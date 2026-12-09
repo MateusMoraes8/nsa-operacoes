@@ -121,15 +121,25 @@ function nfPackFields(l,p){
  '<small data-pack-source>' +e(evidence.label||(registered?'Cadastro já vinculado a '+quant(registered)+' unidades.':p?.closedPack?'Cadastro marcado como vendido fechado.':'Confira quantas unidades vêm na embalagem.'))+'</small><small>Use <strong>1</strong> se o '+kind+' é separado e entregue sempre fechado.</small>'+
  '<label>Cadastro em unidade'+picker({name:'unitKeys',kind:'units',value:'',aria:'Cadastro em unidades para '+l.name})+'</label><label class="tick" data-existing-pack'+(p?.qty>0&&!p.stockKey?'':' hidden')+'><input type="checkbox" data-fd-existing-confirm> As embalagens em estoque têm a mesma quantidade de unidades</label></div>';
 }
+
+// Gestão: corrigir em qual cadastro uma linha da nota deu entrada (quando o Regis escolheu o produto errado).
+let noteFixOpen='';
+function noteFixCell(n,l,i){
+ const fx=(l.fixes||[]).map(f=>'<br><small class="fixed">Corrigido por '+e(f.by)+' em '+e(fmtDate(f.at))+': '+quant(f.units)+' saiu de '+e(state.products[f.from]?.name||f.from)+' e entrou em '+e(state.products[f.to]?.name||f.to)+'</small>').join('');
+ if(identity?.role!=='gestao'||!(l.received>0))return fx;
+ const k=n.id+'|'+i,cur=state.products[l.stockUnitKey||state.products[l.stockKey]?.stockKey||l.stockKey];
+ if(noteFixOpen!==k)return fx+'<br><small>Entrou em: '+e(cur?.name||'—')+'</small> <button type="button" class="ghost small" data-fix-open="'+e(k)+'">Corrigir produto</button>';
+ return fx+'<form class="note-fix" data-id="'+e(n.id)+'" data-line="'+i+'"><small>Entrou em <strong>'+e(cur?.name||'—')+'</strong>. Escolha o produto certo: o saldo dessa linha ('+quant(l.receivedUnits??l.received)+' '+e(cur?.unit||'')+') muda de cadastro e as próximas notas desse item já entram nele.</small><label>Produto certo'+picker({name:'key',kind:'base',required:true,aria:'Produto certo para '+l.name})+'</label><div class="actions"><button>Corrigir</button><button type="button" class="ghost" data-fix-open="">Cancelar</button></div></form>';
+}
 function noteCard(n,check=false){
  const pending=n.stage==='pending',diff=!pending&&n.lines.some(l=>l.received!==l.qty),editable=check&&pending;
  const pack=n.lines.some(l=>isPack(l.unit)),cols=['Item','Unidade','Qtd. na nota','Valor unitário','Total do item'];
  if(editable||!pending)cols.push('Qtd. física');
  if(editable)cols.push('Dar entrada em');
  if(pack)cols.push(editable||!pending?'Conversão para unidades':'Embalagem (sugestão)');
- const rows=n.lines.map(l=>{
+ const rows=n.lines.map((l,i)=>{
   const preferred=state.nfStockMappings?.[l.key]||l.key;
-  return '<tr data-nf-line data-factor="'+packEvidence(l).factor+'" data-evidence="'+e(packEvidence(l).label)+'"><td>'+e(l.name)+'<br><small>'+e(l.code)+'</small>'+(editable?nfSuggest(l):'')+'</td><td>'+e(l.unit)+'</td><td>'+quant(l.qty)+'</td><td>'+money(l.cost)+'</td><td>'+money(l.total??l.qty*l.cost)+'</td>'+
+  return '<tr data-nf-line data-factor="'+packEvidence(l).factor+'" data-evidence="'+e(packEvidence(l).label)+'"><td>'+e(l.name)+'<br><small>'+e(l.code)+'</small>'+(editable?nfSuggest(l):'')+(!pending?noteFixCell(n,l,i):'')+'</td><td>'+e(l.unit)+'</td><td>'+quant(l.qty)+'</td><td>'+money(l.cost)+'</td><td>'+money(l.total??l.qty*l.cost)+'</td>'+
   (editable?'<td><input required aria-label="Quantidade física: '+e(l.name)+'" type="number" step="any" min="0" max="'+l.qty+'" value="'+l.qty+'" name="counts"></td><td>'+nfStockSelect(l,preferred)+'</td>':!pending?'<td>'+quant(l.received)+'</td>':'')+
   (pack&&!editable&&pending?'<td>'+(isPack(l.unit)?e(packSuggestion(l)):'—')+'</td>':'')+(pack&&(editable||!pending)?'<td>'+(editable?(isPack(l.unit)?nfPackFields(l,state.products[preferred]):'<input type="hidden" name="factors" value=""><input type="hidden" name="unitKeys" value="">'+pill('Sem conversão')):l.unitsPerPack?quant(l.receivedUnits)+' UN · '+quant(l.unitsPerPack)+' por '+packKind(l.unit):l.closedPack?'Vendido fechado':'—')+'</td>':'')+'</tr>';
  });
@@ -361,7 +371,7 @@ function nfArrivals(since){
  return out;
 }
 function stockAdjustment(){
- if(!can('almoxarifado')||!Object.keys(state.products).length)return '';
+ if(identity?.role!=='gestao'||!Object.keys(state.products).length)return '';
  return '<section class="panel"><h2>Ajustar saldo físico</h2><p class="sub">Use para cadastrar o saldo inicial ou corrigir uma contagem. O ajuste não pode consumir saldo reservado e fica registrado no histórico.</p><form id="stockAdjust" class="grid"><label>Produto'+picker({name:'key',kind:'adjust',value:'',required:true})+'</label><label>Saldo físico total<input type="number" name="qty" min="0" required step="0.000001"></label><label>Motivo<input name="reason" maxlength="160" required placeholder="Ex.: Contagem de abertura"></label><div class="actions"><button>Registrar ajuste</button></div></form></section>';
 }
 let newLink=null,linksList=null;
@@ -401,7 +411,7 @@ async function downloadBackup(){
 }
 async function audit(){
  try{const {res,out:data}=await api('/audit');if(!res.ok)throw Error(data.error);
- const labels={importCS:'Pedido C&S',importNF:'Pré-entrada',confirmNote:'Conferência de NF-e',release:'Lista liberada',reserve:'Reserva',ship:'Expedição',createOrder:'Ordem manual',cancelCS:'Pedido cancelado',cancelOrder:'Pedido cancelado',editOrder:'Pedido editado',archiveOrders:'Pedidos arquivados',createProduct:'Produto cadastrado',adjust:'Ajuste de saldo',member:'Acesso por setor',linkCreate:'Link de acesso criado',linkRevoke:'Link de acesso desativado',migration:'Migração do sistema anterior',dataFix:'Correção de embalagens na migração',shipPartial:'Entrega parcial',closeOrder:'Pedido baixado',quoteOpen:'Cotação iniciada',quoteUpdate:'Cotação alterada',quoteLine:'Item da cotação',quoteLineDel:'Item da cotação apagado',quoteClose:'Cotação encerrada',quoteSend:'Cotação enviada para licitação',catalogImport:'Carga do catálogo de produtos',unmap:'De-para C&S removido',pickStart:'Separação iniciada (checkout)',pickAdd:'Item bipado',pickDel:'Leitura apagada',pickFinish:'Separação finalizada',pickRelease:'Liberado com faltas',barcodeLink:'Código de barras vinculado',barcodeUnlink:'Código de barras removido',productFlag:'Produto sem código de barras',productMerge:'Cadastros unificados',csBuy:'Compra marcada na lista',pickCancel:'Separação cancelada',noteDiscard:'Pré-entrada cancelada',quoteDiscard:'Cotação cancelada'};
+ const labels={importCS:'Pedido C&S',importNF:'Pré-entrada',confirmNote:'Conferência de NF-e',release:'Lista liberada',reserve:'Reserva',ship:'Expedição',createOrder:'Ordem manual',cancelCS:'Pedido cancelado',cancelOrder:'Pedido cancelado',editOrder:'Pedido editado',archiveOrders:'Pedidos arquivados',createProduct:'Produto cadastrado',adjust:'Ajuste de saldo',member:'Acesso por setor',linkCreate:'Link de acesso criado',linkRevoke:'Link de acesso desativado',migration:'Migração do sistema anterior',dataFix:'Correção de embalagens na migração',shipPartial:'Entrega parcial',closeOrder:'Pedido baixado',quoteOpen:'Cotação iniciada',quoteUpdate:'Cotação alterada',quoteLine:'Item da cotação',quoteLineDel:'Item da cotação apagado',quoteClose:'Cotação encerrada',quoteSend:'Cotação enviada para licitação',catalogImport:'Carga do catálogo de produtos',unmap:'De-para C&S removido',pickStart:'Separação iniciada (checkout)',pickAdd:'Item bipado',pickDel:'Leitura apagada',pickFinish:'Separação finalizada',pickRelease:'Liberado com faltas',barcodeLink:'Código de barras vinculado',barcodeUnlink:'Código de barras removido',productFlag:'Produto sem código de barras',productMerge:'Cadastros unificados',csBuy:'Compra marcada na lista',noteFix:'Entrada de nota corrigida',pickCancel:'Separação cancelada',noteDiscard:'Pré-entrada cancelada',quoteDiscard:'Cotação cancelada'};
  $('auditList').innerHTML='<h3>Últimas alterações</h3>'+table(['Data/Hora (Goiás)','Responsável','Movimentação','Referência'],data.events.map(a=>{
  const info=a.entry||{};const ref=a.action.startsWith('link')?(info.name||'')+(info.role?' · '+(names[info.role]||info.role):''):a.action==='closeOrder'?(info.ids||[]).join(', '):a.action==='shipPartial'?info.id+' · '+(info.lines||[]).length+' item(ns)'+(info.stage==='shipped'?' · concluído':' · restante em aberto'):a.action==='unmap'?info.mapKey+' · '+(info.name||''):a.action==='dataFix'?(info.fixes||[]).join(' | '):a.action==='migration'?info.orders+' pedidos, '+info.notes+' notas, '+info.products+' produtos':(info.id&&info.reason?info.id+' · '+info.reason:info.number?'NF-e '+info.number+' · '+info.id:info.id)||info.day||info.email||(info.count?info.count+' pedido(s)':'')||[info.key,info.delta,info.reason].filter(x=>x!==undefined).join(' · ');
  return '<tr><td>'+e(new Date(a.created_at).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+'</td><td>'+e(a.actor)+'</td><td>'+e(labels[a.action]||a.action)+'</td><td>'+e(ref)+'</td></tr>';}));
@@ -809,6 +819,7 @@ if(typeof document!=='undefined'){
  if(b.id==='pickCam'){void scanOpen(c=>void pickScanned(c));return;}
  if(b.id==='pickNoCodeBtn'){pickPending='nocode';render();document.querySelector('#pickNoCode .picker-q')?.focus();return;}
  if(b.dataset.pickDel){if(confirm('Apagar esta leitura?'))void perform('pickDel',{id:pickId,item:b.dataset.pickDel},'Leitura apagada. Bipe o produto certo.');return;}
+ if(b.dataset.fixOpen!=null){noteFixOpen=b.dataset.fixOpen;render();return;}
  if(b.dataset.buy){void perform('csBuy',{day:csDay,keys:[b.dataset.buy],bought:b.dataset.on==='1'},b.dataset.on==='1'?'Marcado como comprado.':'Marcação desfeita.');return;}
  if(b.dataset.buyAll){const snap=state.csReleases?.[csDay],book=state.csBought?.[csDay]||{},arr=nfArrivals(snap?.releasedAt),keys=(snap?.rows||[]).filter(r=>r.buy>0&&!book[r.key]&&!((arr.get(r.key)?.qty||0)>=r.buy-1e-6)).map(r=>r.key);if(keys.length&&confirm('Marcar os '+keys.length+' itens restantes como comprados?'))void perform('csBuy',{day:csDay,keys,bought:true},'Itens marcados como comprados.');return;}
  if(b.dataset.noteDiscard){const n=state.notes.find(x=>x.id===b.dataset.noteDiscard);if(n&&confirm('Cancelar a pré-entrada da NF-e '+n.number+'? Ela sai da lista e o estoque não muda. Você pode importar o XML de novo depois.'))void perform('noteDiscard',{id:n.id},'Pré-entrada cancelada.');return;}
@@ -916,6 +927,7 @@ if(typeof document!=='undefined'){
  if(f.id==='pickLink'&&pickPending?.code){const key=d.get('key'),fv=d.get('factor'),code=pickPending.code;const box=$('pickFactorBox');
   if(box&&!box.hidden&&!fv){tell('Informe quantas unidades vêm nesta embalagem (1 se é vendida fechada).',true);return;}
   if(await perform('barcodeLink',{code,key,...(box&&!box.hidden?{factor:Number(fv)}:{})},'Código vinculado.'))await pickScanned(code);return;}
+ if(f.classList.contains('note-fix')){const n=state.notes.find(x=>x.id===f.dataset.id),l=n?.lines[Number(f.dataset.line)],to=state.products[d.get('key')];if(n&&l&&to&&confirm('Corrigir a NF '+n.number+'?\n\n'+l.name+'\n→ passa a ser: '+to.name+'\n\nO saldo dessa linha muda de cadastro.'))await perform('noteFix',{id:n.id,line:Number(f.dataset.line),key:d.get('key')},'Entrada corrigida. O saldo foi para '+to.name+'.',()=>{noteFixOpen='';});return;}
  if(f.id==='mergeForm'){mergeAsk(d.get('from'),d.get('into'));return;}
  if(f.id==='flagForm'){await perform('productFlag',{key:d.get('key'),noBarcode:true},'Produto marcado como sem código de barras.');return;}
  if(f.id==='csImport'){try{const file=$('csFile').files[0];if(!file||file.size>2e6)throw Error('Selecione um TXT de até 2 MB.');beginCSImport(csDecode(await file.arrayBuffer()),file.name);}catch(err){csPreview=null;render();tell(err.message,true);}}

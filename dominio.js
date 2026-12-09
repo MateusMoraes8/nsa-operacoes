@@ -276,3 +276,31 @@ function mergeProducts(s,from,into,by){
  pf.mergedInto=into;pf.mergedBy=by;pf.mergedAt=new Date().toISOString();
  return {moved,packs};
 }
+
+// ===== Corrigir a entrada de uma nota (Gestão) =====
+// O Regis deu entrada no cadastro errado: o saldo que entrou por esta linha da nota vai para o cadastro certo,
+// e as próximas notas desse item já entram no cadastro certo. Nada é apagado; a correção fica registrada na nota.
+function noteFix(s,id,line,key,by){
+ const n=s.notes.find(x=>x.id===id);if(!n||n.stage!=='confirmed')throw Error('Escolha uma nota já conferida.');
+ const l=n.lines[line];if(!Number.isInteger(line)||!l)throw Error('Item da nota não encontrado.');
+ if(!(l.received>0))throw Error('Este item não deu entrada no estoque (quantidade física 0).');
+ const follow=k=>{let x=k;for(let i=0;i<10&&s.products[x]?.mergedInto;i++)x=s.products[x].mergedInto;return x;};
+ const target=follow(l.stockKey),box=s.products[target];
+ const oldBase=follow(l.stockUnitKey||box?.stockKey||target),units=round(l.receivedUnits??l.received);
+ let to=follow(key);const tp=s.products[to];
+ if(!physical(tp))throw Error('Escolha o cadastro certo.');
+ if(tp.stockKey)to=follow(tp.stockKey);
+ const nb=s.products[to],ob=s.products[oldBase];
+ if(to===oldBase)throw Error('Este item já está nesse cadastro.');
+ const opened=!!(l.unitsPerPack&&l.stockUnitKey);
+ if(opened?!isEach(nb.unit):!sameStockUnit(nb.unit,ob.unit))throw Error('Unidade diferente: a nota entrou em '+ob.unit+' e o cadastro escolhido é '+nb.unit+'.');
+ if(!(ob.qty>=units-1e-9))throw Error('Parte desse saldo já saiu de '+ob.name+' (saldo '+ob.qty+'). Corrija com "Ajustar saldo".');
+ if(nb.sharedPackStock&&!Number.isInteger(units))throw Error('A quantidade precisa ser em unidades inteiras.');
+ ob.qty=round(ob.qty-units);nb.qty=round((nb.qty||0)+units);if(ob.cost!=null&&nb.cost==null)nb.cost=ob.cost;
+ const fix={at:new Date().toISOString(),by,from:oldBase,to,units};
+ if(opened&&box&&box.stockKey===oldBase&&target!==to){box.stockKey=to;nb.sharedPackStock=true;l.stockUnitKey=to;}
+ else if(!opened){s.nfStockMappings??={};s.nfStockMappings[l.key]=to;l.stockKey=to;}
+ for(const b of Object.values(s.barcodes||{}))if(b.src==='nf'&&b.note===n.number&&(b.key===oldBase||(!opened&&b.key===target)))b.key=to;
+ (l.fixes??=[]).push(fix);
+ return {number:n.number,item:l.name,units,fromName:ob.name,toName:nb.name};
+}
