@@ -420,7 +420,7 @@ async function downloadBackup(){
 }
 async function audit(){
  try{const {res,out:data}=await api('/audit');if(!res.ok)throw Error(data.error);
- const labels={importCS:'Pedido C&S',importNF:'Pré-entrada',confirmNote:'Conferência de NF-e',release:'Lista liberada',reserve:'Reserva',ship:'Expedição',createOrder:'Ordem manual',cancelCS:'Pedido cancelado',cancelOrder:'Pedido cancelado',editOrder:'Pedido editado',archiveOrders:'Pedidos arquivados',createProduct:'Produto cadastrado',adjust:'Ajuste de saldo',member:'Acesso por setor',linkCreate:'Link de acesso criado',linkRevoke:'Link de acesso desativado',migration:'Migração do sistema anterior',dataFix:'Correção de embalagens na migração',shipPartial:'Entrega parcial',closeOrder:'Pedido baixado',quoteOpen:'Cotação iniciada',quoteUpdate:'Cotação alterada',quoteLine:'Item da cotação',quoteLineDel:'Item da cotação apagado',quoteClose:'Cotação encerrada',quoteSend:'Cotação enviada para licitação',catalogImport:'Carga do catálogo de produtos',unmap:'De-para C&S removido',pickStart:'Separação iniciada (checkout)',pickAdd:'Item bipado',pickDel:'Leitura apagada',pickFinish:'Separação finalizada',pickRelease:'Liberado com faltas',barcodeLink:'Código de barras vinculado',barcodeUnlink:'Código de barras removido',productFlag:'Produto sem código de barras',productMerge:'Cadastros unificados',csBuy:'Compra marcada na lista',noteFix:'Entrada de nota corrigida',csStockIn:'Entrada sem nota (lista de compras)',pickCancel:'Separação cancelada',noteDiscard:'Pré-entrada cancelada',quoteDiscard:'Cotação cancelada'};
+ const labels={importCS:'Pedido C&S',importNF:'Pré-entrada',confirmNote:'Conferência de NF-e',release:'Lista liberada',reserve:'Reserva',ship:'Expedição',createOrder:'Ordem manual',cancelCS:'Pedido cancelado',cancelOrder:'Pedido cancelado',editOrder:'Pedido editado',archiveOrders:'Pedidos arquivados',createProduct:'Produto cadastrado',adjust:'Ajuste de saldo',member:'Acesso por setor',linkCreate:'Link de acesso criado',linkRevoke:'Link de acesso desativado',migration:'Migração do sistema anterior',dataFix:'Correção de embalagens na migração',shipPartial:'Entrega parcial',closeOrder:'Pedido baixado',quoteOpen:'Cotação iniciada',quoteUpdate:'Cotação alterada',quoteLine:'Item da cotação',quoteLineDel:'Item da cotação apagado',quoteMove:'Ordem da cotação alterada',quoteClose:'Cotação encerrada',quoteSend:'Cotação enviada para licitação',catalogImport:'Carga do catálogo de produtos',unmap:'De-para C&S removido',pickStart:'Separação iniciada (checkout)',pickAdd:'Item bipado',pickDel:'Leitura apagada',pickFinish:'Separação finalizada',pickRelease:'Liberado com faltas',barcodeLink:'Código de barras vinculado',barcodeUnlink:'Código de barras removido',productFlag:'Produto sem código de barras',productMerge:'Cadastros unificados',csBuy:'Compra marcada na lista',noteFix:'Entrada de nota corrigida',csStockIn:'Entrada sem nota (lista de compras)',pickCancel:'Separação cancelada',noteDiscard:'Pré-entrada cancelada',quoteDiscard:'Cotação cancelada'};
  $('auditList').innerHTML='<h3>Últimas alterações</h3>'+table(['Data/Hora (Goiás)','Responsável','Movimentação','Referência'],data.events.map(a=>{
  const info=a.entry||{};const ref=a.action.startsWith('link')?(info.name||'')+(info.role?' · '+(names[info.role]||info.role):''):a.action==='closeOrder'?(info.ids||[]).join(', '):a.action==='shipPartial'?info.id+' · '+(info.lines||[]).length+' item(ns)'+(info.stage==='shipped'?' · concluído':' · restante em aberto'):a.action==='unmap'?info.mapKey+' · '+(info.name||''):a.action==='dataFix'?(info.fixes||[]).join(' | '):a.action==='migration'?info.orders+' pedidos, '+info.notes+' notas, '+info.products+' produtos':(info.id&&info.reason?info.id+' · '+info.reason:info.number?'NF-e '+info.number+' · '+info.id:info.id)||info.day||info.email||(info.count?info.count+' pedido(s)':'')||[info.key,info.delta,info.reason].filter(x=>x!==undefined).join(' · ');
  return '<tr><td>'+e(new Date(a.created_at).toLocaleString('pt-BR',{timeZone:CS_ZONE}))+'</td><td>'+e(a.actor)+'</td><td>'+e(labels[a.action]||a.action)+'</td><td>'+e(ref)+'</td></tr>';}));
@@ -602,10 +602,11 @@ function quoteSummary(q){
 function quoteRows(q,cat,readOnly){
  const sup=cat.suppliers.map((n,i)=>[n,i]).filter(([n])=>n);
  const lines=q.lines.filter(l=>l.cat===cat.name);
- const head=['Produto','Un.','Qtd.',...sup.map(([n])=>e(n)),'Vencedor','Preço de venda','Margem','Marca','V.T. Compra','V.T. Venda'].concat(readOnly?[]:['']);
- const rows=lines.map(l=>{
+ const head=(readOnly?[]:['Ordem']).concat(['Produto','Un.','Qtd.',...sup.map(([n])=>e(n)),'Vencedor','Preço de venda','Margem','Marca','V.T. Compra','V.T. Venda']).concat(readOnly?[]:['']);
+ const rows=lines.map((l,k)=>{
   const c=quoteCalc(l,cat),ro=readOnly?' disabled':'',inp=(f,v,extra='')=>'<input type="number" inputmode="decimal" min="0" step="any" data-q="'+f+'" value="'+(v==null?'':e(v))+'"'+extra+ro+'>';
-  return '<tr data-lid="'+l.lid+'"><td class="qprod">'+e(l.name)+'<br><small>'+e(l.code)+'</small></td><td>'+e(l.unit)+'</td><td>'+inp('qty',l.qty,' aria-label="Quantidade"')+'</td>'+
+  const move=readOnly?'':'<td class="qmove"><span class="qgrip" draggable="true" title="Arraste para mudar a ordem" aria-hidden="true">⠿</span><button type="button" class="ghost small" data-qup="'+l.lid+'" aria-label="Subir item"'+(k?'':' disabled')+'>▲</button><button type="button" class="ghost small" data-qdown="'+l.lid+'" aria-label="Descer item"'+(k<lines.length-1?'':' disabled')+'>▼</button></td>';
+  return '<tr data-lid="'+l.lid+'">'+move+'<td class="qprod">'+e(l.name)+'<br><small>'+e(l.code)+'</small></td><td>'+e(l.unit)+'</td><td>'+inp('qty',l.qty,' aria-label="Quantidade"')+'</td>'+
   sup.map(([n,i])=>'<td class="qprice'+(c.minIdx.includes(i)?' qmin':'')+(c.idx===i?' qwin':'')+'">'+inp('p'+i,l.prices?.[i],' aria-label="Preço '+e(n)+'"')+'</td>').join('')+
   '<td class="qwinner">'+(c.buy==null?'<span class="sub">sem preço</span>':'<strong>'+e(c.supplier)+'</strong><br>'+brl(c.buy)+(c.tie?'<br><span class="pill warn">empate</span>':'')+(c.overridden?'<br><span class="pill">escolhido · '+e(l.reason)+'</span>':''))+
   (readOnly||!sup.length?'':'<br><select data-q="choice" aria-label="Fornecedor escolhido"><option value="">Menor preço (automático)</option>'+sup.map(([n,i])=>'<option value="'+i+'"'+(l.choice===i?' selected':'')+'>'+e(n)+'</option>').join('')+'</select>'+(l.choice!=null?'<input data-q="reason" maxlength="160" placeholder="Motivo da escolha" value="'+e(l.reason)+'">':''))+'</td>'+
@@ -620,7 +621,7 @@ function quoteSection(){
  if(!q)return '<section class="panel" id="quotePanel"><h2>Cotação de compras</h2><p class="sub">Nenhuma cotação aberta. Inicie uma nova quando quiser (a cada dia, a cada 3 dias…). As categorias e os fornecedores da última cotação são reaproveitados.</p><form id="quoteOpen" class="grid"><label>Nome da cotação<input name="title" maxlength="80" placeholder="Ex.: Cotação 2026-50"></label><label class="tick"><input type="checkbox" name="carry" checked> Trazer os itens que ficaram sem preço na última cotação</label><div class="actions"><button>Iniciar nova cotação</button></div></form>'+quoteHistoryBox()+'</section>';
  if(!q.categories.some(c=>c.name===quoteCat))quoteCat=q.categories[0].name;
  const cat=q.categories.find(c=>c.name===quoteCat);
- return '<section class="panel" id="quotePanel"><div class="linehead"><div><h2>Cotação '+e(q.id)+'</h2><p class="sub">Aberta em '+e(fmtDate(q.openedAt))+' por '+e(q.openedBy)+(q.sent?.length?' · enviada para licitação '+q.sent.length+'x (última em '+e(fmtDate(q.sent.at(-1).at))+')':'')+'</p></div><div class="actions"><button type="button" id="quoteSend">Enviar para licitação</button><button type="button" class="ghost" id="quoteCsv">Baixar planilha</button><button type="button" class="ghost" id="quoteClose">Encerrar cotação</button><button type="button" class="ghost" id="quoteDiscard">Cancelar cotação</button></div></div>'+
+ return '<section class="panel" id="quotePanel"><div class="linehead"><div><h2>Cotação '+e(q.id)+'</h2><p class="sub">Aberta em '+e(fmtDate(q.openedAt))+' por '+e(q.openedBy)+(q.sent?.length?' · enviada para licitação '+q.sent.length+'x (última em '+e(fmtDate(q.sent.at(-1).at))+')':'')+'</p></div><div class="actions"><button type="button" id="quoteSend">Enviar para licitação</button><button type="button" class="ghost" id="quoteCsv">Baixar planilha</button><button type="button" class="ghost" id="quotePrint">Imprimir planilha</button><button type="button" class="ghost" id="quoteClose">Encerrar cotação</button><button type="button" class="ghost" id="quoteDiscard">Cancelar cotação</button></div></div>'+
  '<label class="qtitle">Nome<input id="quoteTitle" maxlength="80" value="'+e(q.title)+'"></label>'+quoteSummary(q)+(quoteMail?quoteMailBox():'')+
  '<p class="sub">Margem = (preço de venda − preço de compra) ÷ preço de venda. Meta: 20% ou mais. Preço vazio ou 0 não entra na disputa. O menor preço fica em verde.</p>'+
  '<div class="qtabs" role="tablist">'+q.categories.map(c=>{const n=q.lines.filter(l=>l.cat===c.name).length;return '<button type="button" role="tab" data-qcat="'+e(c.name)+'" aria-selected="'+(c.name===quoteCat)+'">'+e(c.name)+' <small>('+n+')</small></button>';}).join('')+'</div>'+
@@ -635,7 +636,7 @@ function quoteMailBox(){
 }
 function quoteHistoryBox(){
  return '<details class="qhist" id="quoteHist"'+(quoteHist?' open':'')+'><summary>Cotações anteriores</summary>'+(quoteHist?(quoteHist.length?table(['Cotação','Nome','Aberta','Encerrada','Itens',''],quoteHist.map(h=>'<tr><td>'+e(h.id)+'</td><td>'+e(h.title)+'</td><td>'+e(fmtDate(h.openedAt))+'</td><td>'+e(fmtDate(h.closed_at))+'<br><small>'+e(h.closedBy||'')+'</small></td><td>'+h.lines+'</td><td><button type="button" class="ghost small" data-qview="'+e(h.id)+'">Ver</button></td></tr>')):'<p class="sub">Nenhuma cotação encerrada ainda.</p>'):'<p class="sub">Carregando…</p>')+
- (quoteView?'<div class="card"><div class="linehead"><h3>'+e(quoteView.id)+' · '+e(quoteView.title)+' <small class="sub">(encerrada)</small></h3><div class="actions"><button type="button" class="ghost small" data-qsend="'+e(quoteView.id)+'">Enviar para licitação</button><button type="button" class="ghost small" data-qcsv="old">Baixar planilha</button><button type="button" class="ghost small" id="quoteViewClose">Fechar</button></div></div>'+quoteSummary(quoteView)+quoteView.categories.filter(c=>quoteView.lines.some(l=>l.cat===c.name)).map(c=>'<h4>'+e(c.name)+'</h4>'+quoteRows(quoteView,c,true)).join('')+'</div>':'')+'</details>';
+ (quoteView?'<div class="card"><div class="linehead"><h3>'+e(quoteView.id)+' · '+e(quoteView.title)+' <small class="sub">(encerrada)</small></h3><div class="actions"><button type="button" class="ghost small" data-qsend="'+e(quoteView.id)+'">Enviar para licitação</button><button type="button" class="ghost small" data-qcsv="old">Baixar planilha</button><button type="button" class="ghost small" data-qprint="old">Imprimir planilha</button><button type="button" class="ghost small" id="quoteViewClose">Fechar</button></div></div>'+quoteSummary(quoteView)+quoteView.categories.filter(c=>quoteView.lines.some(l=>l.cat===c.name)).map(c=>'<h4>'+e(c.name)+'</h4>'+quoteRows(quoteView,c,true)).join('')+'</div>':'')+'</details>';
 }
 async function loadQuoteHist(){try{const {res,out}=await api('/quote-history');if(!res.ok)throw Error(out.error);quoteHist=out.quotes;render();}catch(err){tell(err.message,true);}}
 function quoteRowData(tr){
@@ -657,6 +658,36 @@ function quoteSave(action,data,msg=''){
  });
  return quoteQueue;
 }
+// Planilha da cotação para imprimir (ou salvar em PDF): todas as categorias, na ordem escolhida.
+function quoteDoc(q){
+ const t=quoteTotals(q),num=v=>v==null?'':Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const cats=q.categories.filter(c=>q.lines.some(l=>l.cat===c.name)).map(cat=>{
+  const sup=cat.suppliers.map((n,i)=>[n,i]).filter(([n])=>n),lines=q.lines.filter(l=>l.cat===cat.name);
+  return '<h3 class="q-cat">'+e(cat.name)+' <small>('+lines.length+' itens)</small></h3><table><thead><tr><th>#</th><th>Produto</th><th>Un.</th><th class="num">Qtd.</th>'+sup.map(([n])=>'<th class="num">'+e(n)+'</th>').join('')+'<th>Vencedor</th><th>Marca</th><th class="num">Venda</th><th class="num">Margem</th><th class="num">V.T. Compra</th><th class="num">V.T. Venda</th></tr></thead><tbody>'+
+  lines.map((l,k)=>{const c=quoteCalc(l,cat);return '<tr><td>'+(k+1)+'</td><td>'+e(l.name)+'</td><td>'+e(l.unit)+'</td><td class="num">'+quant(c.qty)+'</td>'+sup.map(([,i])=>'<td class="num">'+(c.idx===i?'<strong>'+num(c.prices[i])+'</strong>':num(c.prices[i]))+'</td>').join('')+'<td>'+(c.buy==null?'sem preço':e(c.supplier)+(c.overridden?' *':''))+'</td><td>'+e(l.brand)+'</td><td class="num">'+num(c.sale)+'</td><td class="num">'+(c.margin==null?'':pct(c.margin))+'</td><td class="num">'+num(c.vtBuy)+'</td><td class="num">'+num(c.vtSale)+'</td></tr>';}).join('')+'</tbody></table>';
+ }).join('');
+ return '<article class="romaneio qprint"><header><div><strong>NSA Operações</strong><span>Cotação de preços · '+e(q.title)+'</span></div><div class="r-id">'+e(q.id)+'</div></header>'+
+ '<p class="r-meta">'+t.items+' itens · '+t.priced+' com preço · Total compra '+brl(t.buy)+' · Total venda '+brl(t.sale)+' · Margem total '+pct(t.margin)+' · Em negrito: preço vencedor. * fornecedor escolhido (não é o menor preço).</p>'+
+ (cats||'<p>Nenhum item.</p>')+'<p class="r-meta">Aberta em '+e(fmtDate(q.openedAt))+' por '+e(q.openedBy||'')+(q.closedAt?' · encerrada em '+e(fmtDate(q.closedAt)):'')+' · Impresso em '+e(new Date().toLocaleString('pt-BR',{timeZone:CS_ZONE}))+'</p></article>';
+}
+// Reordenar itens da cotação (setas ▲▼ no celular; arrastar no computador). Só muda a ordem dentro da categoria.
+function quoteMove(lid,dir){
+ const q=openQuote();if(!q)return;const l=q.lines.find(x=>x.lid===lid);if(!l)return;
+ const same=q.lines.filter(x=>x.cat===l.cat),i=same.indexOf(l);
+ const before=dir<0?same[i-1]?.lid:(same[i+2]?.lid??null);
+ if(dir<0&&before==null||dir>0&&i>=same.length-1)return;
+ void quoteSave('quoteMove',{id:q.id,lid,before}).then(()=>document.querySelector('tr[data-lid="'+lid+'"] [data-q'+(dir<0?'up':'down')+']:not(:disabled)')?.focus());
+}
+let quoteDrag=null;
+document.addEventListener('dragstart',ev=>{const g=ev.target.closest?.('.qgrip');if(!g)return;const tr=g.closest('tr[data-lid]');quoteDrag=Number(tr.dataset.lid);tr.classList.add('qdragging');try{ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',String(quoteDrag));ev.dataTransfer.setDragImage(tr,20,20);}catch{}});
+document.addEventListener('dragover',ev=>{if(quoteDrag==null)return;const tr=ev.target.closest?.('.qtable tr[data-lid]');if(!tr)return;ev.preventDefault();document.querySelectorAll('.qdrop-above,.qdrop-below').forEach(x=>x.classList.remove('qdrop-above','qdrop-below'));const r=tr.getBoundingClientRect();tr.classList.add(ev.clientY<r.top+r.height/2?'qdrop-above':'qdrop-below');});
+document.addEventListener('drop',ev=>{if(quoteDrag==null)return;const tr=ev.target.closest?.('.qtable tr[data-lid]');if(!tr)return;ev.preventDefault();
+ const q=openQuote(),lid=quoteDrag,target=Number(tr.dataset.lid),below=tr.classList.contains('qdrop-below');quoteDrag=null;
+ document.querySelectorAll('.qdrop-above,.qdrop-below,.qdragging').forEach(x=>x.classList.remove('qdrop-above','qdrop-below','qdragging'));
+ if(!q||target===lid)return;const l=q.lines.find(x=>x.lid===lid);if(!l)return;
+ const same=q.lines.filter(x=>x.cat===l.cat&&x.lid!==lid),j=same.findIndex(x=>x.lid===target);if(j<0)return;
+ const before=below?(same[j+1]?.lid??null):target;void quoteSave('quoteMove',{id:q.id,lid,before});});
+document.addEventListener('dragend',()=>{quoteDrag=null;document.querySelectorAll('.qdrop-above,.qdrop-below,.qdragging').forEach(x=>x.classList.remove('qdrop-above','qdrop-below','qdragging'));});
 function quoteCsv(q){
  const n=v=>v==null?'':String(Math.round(v*1e6)/1e6).replace('.',','),cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"',out=[];
  for(const cat of q.categories){
@@ -862,6 +893,10 @@ if(typeof document!=='undefined'){
  if(b.dataset.qsend)void quoteSend(b.dataset.qsend);
  if(b.id==='quoteCsv'&&openQuote())quoteCsv(openQuote());
  if(b.dataset.qcsv&&quoteView)quoteCsv(quoteView);
+ if(b.id==='quotePrint'&&openQuote())printDoc(quoteDoc(openQuote()));
+ if(b.dataset.qprint&&quoteView)printDoc(quoteDoc(quoteView));
+ if(b.dataset.qup)quoteMove(Number(b.dataset.qup),-1);
+ if(b.dataset.qdown)quoteMove(Number(b.dataset.qdown),1);
  if(b.id==='quoteDiscard'&&openQuote()&&confirm('Cancelar a cotação '+openQuote().id+'? Os itens e preços digitados nela são descartados e ela NÃO vai para o histórico. Use para recomeçar do zero.'))void quoteSave('quoteDiscard',{id:openQuote().id},'Cotação cancelada. Você pode abrir uma nova quando quiser.');
  if(b.id==='quoteClose'&&openQuote()&&confirm('Encerrar a cotação '+openQuote().id+'? Ela fica guardada em "Cotações anteriores" e não poderá mais ser editada.'))void quoteSave('quoteClose',{id:openQuote().id},'Cotação encerrada. Ela está em "Cotações anteriores".').then(()=>{quoteHist=null;});
  if(b.dataset.qdel&&openQuote()&&confirm('Apagar este item da cotação?'))void quoteSave('quoteLineDel',{id:openQuote().id,lid:Number(b.dataset.qdel)},'Item apagado.');

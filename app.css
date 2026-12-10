@@ -79,8 +79,16 @@ body.printing #print{display:block;position:fixed;inset:0;z-index:3000;overflow:
 #print .print-bar{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border-bottom:1px solid #ccc;padding:8px 0 10px;margin-bottom:12px;z-index:1}
 #print .print-bar small{flex-basis:100%;color:#444}
 #print .romaneio{max-width:210mm;margin:0 auto 24px;font-size:13px}
+/* Cotação: reordenar e imprimir */
+.qmove{white-space:nowrap}.qmove button{padding:2px 7px;min-width:0;margin:1px}.qgrip{cursor:grab;padding:0 4px;color:var(--muted,#888);user-select:none}
+@media (pointer:coarse){.qgrip{display:none}}
+tr.qdragging{opacity:.45}tr.qdrop-above td{box-shadow:inset 0 3px 0 var(--accent,#2b6cb0)}tr.qdrop-below td{box-shadow:inset 0 -3px 0 var(--accent,#2b6cb0)}
+.qprint h3.q-cat{font-size:12pt;margin:12px 0 4px;break-after:avoid}.qprint h3 small{font-weight:400}.qprint table{font-size:8.5pt}.qprint th,.qprint td{padding:3px 4px}
+#print .romaneio.qprint{max-width:297mm}
+@page land{size:A4 landscape;margin:10mm}
 @media print{
  @page{size:A4;margin:12mm}
+ .qprint{page:land}
  body.printing>*:not(#print){display:none!important}body.printing{background:#fff}
  body.printing #print{position:static;overflow:visible;padding:0}
  #print .print-bar{display:none!important}
