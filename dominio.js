@@ -176,11 +176,25 @@ function barcodeOK(c){
 }
 // Quanto um item bipado (produto pk, quantidade q na unidade dele) vale na unidade da linha do pedido (lk).
 // Embalagens e unidades se convertem pelas unidades por embalagem; KG, LT etc. só com a mesma unidade.
+// Peso (kg) de 1 unidade/embalagem pelo nome: "FILE ... 1KG" = 1; "500G" = 0,5; fardo "10X1KG" = 10.
+const isKg=u=>/^(KG|KGS|QUILO|QUILOS)$/i.test(String(u||'').trim());
+function unitKg(s,k){
+ const p=s.products[k];if(!p)return null;
+ const n=String(p.name||'').toUpperCase().replace(/(\d),(\d)/g,'$1.$2'),w=(v,u)=>Number(v)*(u==='KG'?1:0.001);
+ const multi=[...n.matchAll(/(\d+)\s*X\s*(\d+(?:\.\d+)?)\s*(KG|GR|G)(?![A-Z])/g)].pop();
+ if(isPack(p.unit)){if(!multi)return null;const v=w(multi[2],multi[3]==='KG'?'KG':'G')*(packSize(s,k)>1?packSize(s,k):Number(multi[1]));return v>0?v:null;}
+ if(!isEach(p.unit)||multi)return null;
+ const all=[...n.matchAll(/(\d+(?:\.\d+)?)\s*(KG|GR|G)(?![A-Z])/g)];if(all.length!==1)return null;
+ const v=w(all[0][1],all[0][2]==='KG'?'KG':'G');return v>0?v:null;
+}
 function pickEquiv(s,lk,pk,q){
  const lp=s.products[lk],pp=s.products[pk];if(!lp||!pp)return null;
  const counted=u=>isPack(u)||isEach(u);
  if(counted(lp.unit)&&counted(pp.unit))return round(q*packSize(s,pk)/packSize(s,lk));
  if(String(lp.unit).toUpperCase()===String(pp.unit).toUpperCase())return round(q);
+ // Pedido em unidade (pacote de 1 kg) e produto entregue a granel em KG (ou o contrário).
+ if(counted(lp.unit)&&isKg(pp.unit)){const kg=unitKg(s,lk);if(kg)return round(q/kg);}
+ if(isKg(lp.unit)&&counted(pp.unit)){const kg=unitKg(s,pk);if(kg)return round(q*kg);}
  return null;
 }
 function pickDone(s,o){return o.lines.map((l,i)=>round((o.pick?.items||[]).filter(it=>it.line===i).reduce((v,it)=>v+(pickEquiv(s,l.key,it.key,it.qty)||0),0)));}
