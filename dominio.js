@@ -16,7 +16,8 @@ function packKind(unit){
 const isPack=unit=>!!packKind(unit);
 // GR = garrafa, contada como unidade.
 const isEach=unit=>/^(UN|UND|UNID|UNIDS|UNIDADE|UNIDADES|UND\d{1,2}|UN\d{1,2}|GR|GRF|GF|GARRAFA|GARRAFAS)$/i.test(String(unit||'').trim());
-const sameStockUnit=(a,b)=>a===b||(isPack(a)&&packKind(a)===packKind(b))||(isEach(a)&&isEach(b));
+const unitNormS=u=>/^(KG\d{0,2}|KGS|KILO|KILOS|QUILO|QUILOS)$/i.test(String(u||'').trim())?'KG':/^(L|LT\d{0,2}|LTS|LITRO|LITROS)$/i.test(String(u||'').trim())?'L':'';
+const sameStockUnit=(a,b)=>a===b||(unitNormS(a)!==''&&unitNormS(a)===unitNormS(b))||(isPack(a)&&packKind(a)===packKind(b))||(isEach(a)&&isEach(b));
 const stockBase=(s,k)=>s.products[k]?.stockKey||k;
 const packSize=(s,k)=>s.products[k]?.unitsPerPack||1;
 const asBase=(s,k,q)=>round(q*packSize(s,k));
@@ -177,7 +178,10 @@ function barcodeOK(c){
 // Quanto um item bipado (produto pk, quantidade q na unidade dele) vale na unidade da linha do pedido (lk).
 // Embalagens e unidades se convertem pelas unidades por embalagem; KG, LT etc. só com a mesma unidade.
 // Peso (kg) de 1 unidade/embalagem pelo nome: "FILE ... 1KG" = 1; "500G" = 0,5; fardo "10X1KG" = 10.
-const isKg=u=>/^(KG|KGS|QUILO|QUILOS)$/i.test(String(u||'').trim());
+// Variações de unidade vindas das notas: KG9, KGS, KG1… = quilo; LT, LTS… = litro.
+const isKg=u=>/^(KG\d{0,2}|KGS|KILO|KILOS|QUILO|QUILOS|QUILOGRAMA|QUILOGRAMAS)$/i.test(String(u||'').trim());
+const isLitre=u=>/^(L|L\d|LT\d{0,2}|LTS|LITRO|LITROS)$/i.test(String(u||'').trim());
+const unitNorm=u=>isKg(u)?'KG':isLitre(u)?'L':String(u||'').trim().toUpperCase();
 function unitKg(s,k){
  const p=s.products[k];if(!p)return null;
  const n=String(p.name||'').toUpperCase().replace(/(\d),(\d)/g,'$1.$2'),w=(v,u)=>Number(v)*(u==='KG'?1:0.001);
@@ -191,8 +195,9 @@ function pickEquiv(s,lk,pk,q){
  const lp=s.products[lk],pp=s.products[pk];if(!lp||!pp)return null;
  const counted=u=>isPack(u)||isEach(u);
  if(counted(lp.unit)&&counted(pp.unit))return round(q*packSize(s,pk)/packSize(s,lk));
- if(String(lp.unit).toUpperCase()===String(pp.unit).toUpperCase())return round(q);
- if(isKg(lp.unit)&&isKg(pp.unit))return round(q); // KG = KGS
+ if(unitNorm(lp.unit)===unitNorm(pp.unit))return round(q); // KG = KGS = KG9
+ // Conversão informada uma vez pela Gestão (unidades que o sistema não reconhece sozinho).
+ const f=s.unitConv?.[pk+'>'+lk];if(f>0)return round(q*f);
  // Pedido em unidade (pacote de 1 kg) e produto entregue a granel em KG (ou o contrário).
  if(counted(lp.unit)&&isKg(pp.unit)){const kg=unitKg(s,lk);if(kg)return round(q/kg);}
  if(isKg(lp.unit)&&counted(pp.unit)){const kg=unitKg(s,pk);if(kg)return round(q*kg);}
