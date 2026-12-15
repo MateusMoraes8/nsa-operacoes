@@ -192,6 +192,7 @@ function pickEquiv(s,lk,pk,q){
  const counted=u=>isPack(u)||isEach(u);
  if(counted(lp.unit)&&counted(pp.unit))return round(q*packSize(s,pk)/packSize(s,lk));
  if(String(lp.unit).toUpperCase()===String(pp.unit).toUpperCase())return round(q);
+ if(isKg(lp.unit)&&isKg(pp.unit))return round(q); // KG = KGS
  // Pedido em unidade (pacote de 1 kg) e produto entregue a granel em KG (ou o contrário).
  if(counted(lp.unit)&&isKg(pp.unit)){const kg=unitKg(s,lk);if(kg)return round(q/kg);}
  if(isKg(lp.unit)&&counted(pp.unit)){const kg=unitKg(s,pk);if(kg)return round(q*kg);}
